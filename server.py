@@ -164,7 +164,11 @@ class AuctionHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/img/"):
             try:
                 img_id = path[len("/api/img/"):].split("?", 1)[0].strip("/")
-                data_url = db.get_image(img_id)
+                if hasattr(db, "get_image"):
+                    data_url = db.get_image(img_id)
+                else:
+                    rows = db.execute("SELECT data_url FROM ipl_images WHERE img_id = ?", [img_id])
+                    data_url = rows[0]["data_url"] if rows else None
                 if not data_url or "," not in data_url:
                     self.send_error(404, "Image not found")
                     return
