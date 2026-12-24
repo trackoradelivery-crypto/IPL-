@@ -982,6 +982,25 @@ function renderDashboard() {
           </div>
         </div>
       </div>
+
+      <div class="card" style="margin-top:16px">
+        <h2 style="font-size:30px;color:var(--gold);margin-bottom:10px">All IPL Franchises (10 Teams)</h2>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+          ${FR.map((name, i) => {
+            const url = adminLogos && adminLogos[String(i)];
+            const mono = name.split(' ').map(w => w[0]).join('').slice(0, 3);
+            const logo = url
+              ? `<img class="team-logo" style="width:38px;height:38px" src="${esc(url)}" alt="${esc(name)}">`
+              : `<span class="side-team-logo" style="width:38px;height:38px;font-size:15px">${esc(mono)}</span>`;
+            return `
+              <div style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--line)">
+                ${logo}
+                <strong>${esc(name)}</strong>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
     `;
   }
 
