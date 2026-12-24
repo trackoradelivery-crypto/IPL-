@@ -1,0 +1,651 @@
+:root {
+  --bg: #050d24;
+  --card: rgba(11, 24, 62, 0.84);
+  --card-solid: #0f2150;
+  --line: rgba(74, 111, 208, 0.45);
+  --gold: #ffc531;
+  --gold-dim: #d49b1a;
+  --ink: #eef3ff;
+  --mute: #a5b8e4;
+  --red: #ff5468;
+  --green: #37d996;
+  --cyan: #38bdf8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: 15px/1.45 Barlow, sans-serif;
+  color: var(--ink);
+  min-height: 100vh;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(135deg, rgba(4, 11, 32, 0.80) 0%, rgba(7, 20, 51, 0.72) 50%, rgba(4, 11, 32, 0.86) 100%),
+    url('assets/auction-hall.jpg');
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+h1, h2, h3, .big {
+  font-family: Teko, sans-serif;
+  margin: 4px 0;
+  line-height: 1.1;
+  letter-spacing: 0.4px;
+}
+
+.big {
+  font-size: 54px;
+  color: var(--gold);
+  text-shadow: 0 2px 14px rgba(255, 197, 49, 0.25);
+}
+
+main {
+  max-width: 1140px;
+  margin: auto;
+  padding: 16px;
+}
+
+nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+button, input, select {
+  font: inherit;
+  padding: 9px 13px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(12, 27, 68, 0.92);
+  color: var(--ink);
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+input:focus, select:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+  border-color: var(--gold);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--gold);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+button.go {
+  background: linear-gradient(135deg, #ffd14d, #f5ae15);
+  color: #111;
+  border: 0;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(255, 197, 49, 0.28);
+}
+
+button.secondary {
+  background: rgba(25, 48, 108, 0.85);
+  border: 1px solid rgba(255, 197, 49, 0.5);
+  color: var(--gold);
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+}
+
+.card {
+  background: var(--card);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  overflow-x: auto;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.av {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: #1d3a86;
+  display: grid;
+  place-items: center;
+  font: 700 40px Teko;
+  border: 3px solid var(--gold);
+  object-fit: cover;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+td, th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.sold { color: var(--green); }
+.unsold { color: var(--red); }
+small, .mute { color: var(--mute); }
+
+.pop { animation: p 0.4s; }
+@keyframes p { 50% { transform: scale(1.12); } }
+
+/* ---------- Landing & Real IPL Trophy Construction Animation ---------- */
+.landing-shell {
+  min-height: calc(100vh - 32px);
+  display: grid;
+  grid-template-columns: 110px 1fr 110px;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 4px;
+}
+
+.landing-side {
+  height: 360px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: rgba(5, 13, 36, 0.55);
+  border: 1px solid rgba(255, 197, 49, 0.28);
+  padding: 10px 0;
+  display: flex;
+  justify-content: center;
+  mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+}
+
+.side-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  will-change: transform;
+  animation: verticalTrainUp 14s linear infinite;
+}
+
+.side-team-logo {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--gold);
+  background: #1d3a86;
+  display: grid;
+  place-items: center;
+  font: 700 22px Teko;
+  color: var(--gold);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+}
+
+@keyframes verticalTrainUp {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-50%); }
+}
+
+@media (max-width: 860px) {
+  .landing-shell {
+    grid-template-columns: 1fr;
+  }
+  .landing-side {
+    display: none;
+  }
+}
+
+.landing-wrap {
+  min-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 14px;
+  padding: 20px 12px;
+}
+
+.trophy-stage {
+  position: relative;
+  width: 270px;
+  height: 310px;
+  display: grid;
+  place-items: center;
+}
+
+.trophy-glow {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 197, 49, 0.36) 0%, rgba(255, 197, 49, 0) 70%);
+  opacity: 0;
+  animation: trophyGlow 1.1s ease-out 1.8s forwards;
+  pointer-events: none;
+}
+
+.trophy-parts {
+  position: relative;
+  width: 250px;
+  height: 295px;
+  mix-blend-mode: lighten;
+}
+
+.tp-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tp-base {
+  clip-path: inset(76% 18% 0% 18%);
+  transform: translateY(30px) scale(0.9);
+  animation: buildPart 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards;
+}
+
+.tp-stem {
+  clip-path: inset(64% 30% 24% 30%);
+  transform: scaleY(0.2) translateY(20px);
+  animation: buildPart 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.5s forwards;
+}
+
+.tp-bowl {
+  clip-path: inset(26% 24% 34% 24%);
+  transform: scale(0.75) translateY(-14px);
+  animation: buildPart 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.85s forwards;
+}
+
+.tp-left {
+  clip-path: inset(20% 73% 4% 0%);
+  transform: translateX(-26px) rotate(-6deg);
+  animation: buildPart 0.55s cubic-bezier(0.22, 1, 0.36, 1) 1.3s forwards;
+}
+
+.tp-right {
+  clip-path: inset(20% 0% 8% 73%);
+  transform: translateX(26px) rotate(6deg);
+  animation: buildPart 0.55s cubic-bezier(0.22, 1, 0.36, 1) 1.3s forwards;
+}
+
+.tp-lid {
+  clip-path: inset(0% 22% 72% 22%);
+  transform: translateY(-28px) scale(0.75);
+  animation: buildPart 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) 1.7s forwards;
+}
+
+.tp-full {
+  opacity: 0;
+  animation: buildFull 0.45s ease-out 2.05s forwards;
+}
+
+@keyframes buildPart {
+  to { opacity: 1; transform: translate(0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes buildFull {
+  to { opacity: 1; }
+}
+
+@keyframes trophyGlow {
+  to { opacity: 1; }
+}
+
+.trophy-status {
+  font-size: 14px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--gold);
+  min-height: 22px;
+}
+
+.disclaimer-ticker {
+  width: min(360px, 92vw);
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(5, 13, 36, 0.78);
+  border: 1px solid rgba(255, 197, 49, 0.45);
+  padding: 5px 0;
+  margin-top: -4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.disclaimer-track {
+  display: inline-flex;
+  white-space: nowrap;
+  will-change: transform;
+  animation: trainScroll 16s linear infinite;
+}
+
+.disclaimer-track span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffe58f;
+  padding-right: 48px;
+  letter-spacing: 0.3px;
+}
+
+@keyframes trainScroll {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.auth-choice-row {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  animation: fadeSlideUp 0.45s ease-out forwards;
+}
+
+.auth-choice-row button {
+  min-width: 150px;
+  padding: 12px 24px;
+  font-size: 17px;
+}
+
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- Auth Forms ---------- */
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  text-align: left;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mute);
+}
+
+.field input, .field select {
+  width: 100%;
+}
+
+.privacy-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+}
+
+.privacy-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.privacy-row label {
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.error-msg {
+  background: rgba(255, 84, 104, 0.16);
+  border: 1px solid var(--red);
+  color: #ffb3bc;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+/* ---------- Dashboard & Mode Cards ---------- */
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.mode-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid rgba(255, 197, 49, 0.32);
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+
+.mode-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold);
+}
+
+.badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.badge-human {
+  background: rgba(55, 217, 150, 0.18);
+  color: var(--green);
+  border: 1px solid rgba(55, 217, 150, 0.45);
+}
+
+.badge-ai {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--cyan);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+.badge-gold {
+  background: rgba(255, 197, 49, 0.18);
+  color: var(--gold);
+  border: 1px solid rgba(255, 197, 49, 0.45);
+}
+
+.slot-row {
+  display: grid;
+  grid-template-columns: 80px 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 600px) {
+  .slot-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ai-takeover-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.human-bid-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  margin-top: 12px;
+}
+
+.human-bid-card {
+  background: rgba(15, 33, 80, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.human-bid-card.leading {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px rgba(55, 217, 150, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pop, .tp-layer, .trophy-glow, .auth-choice-row, .disclaimer-track, .side-track, .sold-banner, .confetti-piece {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ---------- Full-Screen SOLD Celebration Overlay ---------- */
+.sold-celebration-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(4, 11, 32, 0.84);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.sold-banner {
+  font-family: Teko, sans-serif;
+  font-size: clamp(84px, 16vw, 156px);
+  font-weight: 700;
+  line-height: 0.9;
+  color: var(--green);
+  text-shadow: 0 0 40px rgba(55, 217, 150, 0.65), 0 8px 28px rgba(0, 0, 0, 0.7);
+  animation: soldPop 0.55s cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
+}
+
+.sold-details {
+  margin-top: 12px;
+  font-size: clamp(20px, 3vw, 30px);
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.sold-price {
+  margin-top: 6px;
+  font-family: Teko, sans-serif;
+  font-size: clamp(36px, 5vw, 54px);
+  color: var(--gold);
+}
+
+.confetti-piece {
+  position: absolute;
+  top: -20px;
+  width: 12px;
+  height: 18px;
+  border-radius: 3px;
+  opacity: 0.95;
+  animation: confettiFall 2.2s linear forwards;
+  pointer-events: none;
+}
+
+@keyframes soldPop {
+  0% { opacity: 0; transform: scale(0.35) rotate(-6deg); }
+  70% { opacity: 1; transform: scale(1.08) rotate(2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+@keyframes confettiFall {
+  0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(110vh) rotate(720deg); opacity: 0; }
+}
+
+.team-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--gold);
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+.chat-box {
+  max-height: 170px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(5, 13, 36, 0.72);
+  border: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+
+.chat-msg {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.chat-msg strong {
+  color: var(--gold);
+}
+
+/* ---------- Mobile-Friendly Responsive Layout ---------- */
+@media (max-width: 640px) {
+  main { padding: 10px; }
+  .big { font-size: 40px; }
+  .card { padding: 12px; border-radius: 12px; }
+  button, input, select { min-height: 42px; font-size: 14px; }
+  .topbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  nav { width: 100%; }
+  nav button { flex: 1 1 auto; text-align: center; }
+  .grid, .mode-grid, .human-bid-grid { grid-template-columns: 1fr; }
+  .trophy-stage { width: 210px; height: 250px; }
+  .trophy-parts { width: 195px; height: 235px; }
+  td, th { padding: 5px 6px; font-size: 13px; }
+}
