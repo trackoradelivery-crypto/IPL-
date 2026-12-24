@@ -208,8 +208,7 @@ function buildOrder() {
   return { order: [...basketOrder, ...rest], basketMap };
 }
 
-async function newGame(mine, name) {
-  await syncAdminCatalog();
+function newGame(mine, name) {
   const prof = getUserProfile(user);
   const names = [...FR];
   if (name) names[mine] = name;
@@ -234,8 +233,7 @@ async function newGame(mine, name) {
   render();
 }
 
-async function startFriendsGame() {
-  await syncAdminCatalog();
+function startFriendsGame() {
   const prof = getUserProfile(user);
   const code = 'IPL-' + (1000 + rnd(9000));
   myRoomCode = code;
@@ -1173,12 +1171,19 @@ async function lookupRoom() {
 }
 
 async function initSession() {
-  await syncAdminCatalog();
+  // Render immediately so trophy animation & UI appear at 0ms
+  render();
+  timer = setInterval(tick, 1000);
+
+  // Fetch admin catalog & session in parallel without blocking first paint
   try {
-    const res = await api('/api/me');
-    if (res.user) {
-      user = res.user.id;
-      userProfile = res.user;
+    const [, meRes] = await Promise.all([
+      syncAdminCatalog(),
+      api('/api/me').catch(() => ({ user: null }))
+    ]);
+    if (meRes && meRes.user) {
+      user = meRes.user.id;
+      userProfile = meRes.user;
       const gameRes = await api('/api/game').catch(() => ({ state: null }));
       S = gameRes.state || null;
       if (S && S.cur != null) S.paused = true;
@@ -1186,11 +1191,13 @@ async function initSession() {
     }
   } catch {}
   render();
-  timer = setInterval(tick, 1000);
-  // Real-time <1s sync for admin updates (players/baskets)
+
+  // Real-time <1s sync for admin updates when logged in
   setInterval(() => {
-    if (view === 'Players' || !S) syncAdminCatalog().then(() => { if (view === 'Players' && document.getElementById('list')) filter(); });
-  }, 900);
+    if (user && (view === 'Players' || !S)) {
+      syncAdminCatalog().then(() => { if (view === 'Players' && document.getElementById('list')) filter(); });
+    }
+  }, 1000);
 }
 
 initSession();

@@ -54,6 +54,7 @@ except Exception as exc:
 room_locks_guard = threading.Lock()
 room_locks = {}
 room_subscribers = {}  # code -> set of queue.Queue
+_admin_cache = {"data": None, "ts": 0.0}
 
 
 def get_room_lock(code: str) -> threading.Lock:
@@ -209,17 +210,21 @@ class AuctionHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/admin/data":
-            players = db.get_admin_config("players")
-            baskets_cfg = db.get_admin_config("baskets") or {"baskets": {}, "sequence": []}
-            logos = db.get_admin_config("logos") or {}
-            policy = db.get_admin_config("policy") or ""
-            return self._send_json(200, {
-                "players": players,
+            now = time.time()
+            if _admin_cache["data"] is not None and (now - _admin_cache["ts"]) < 1.0:
+                return self._send_json(200, _admin_cache["data"])
+            cfg = db.get_all_admin_config()
+            baskets_cfg = cfg.get("baskets") or {"baskets": {}, "sequence": []}
+            payload = {
+                "players": cfg.get("players"),
                 "baskets": baskets_cfg.get("baskets", {}),
                 "sequence": baskets_cfg.get("sequence", []),
-                "logos": logos,
-                "policy": policy,
-            })
+                "logos": cfg.get("logos") or {},
+                "policy": cfg.get("policy") or "",
+            }
+            _admin_cache["data"] = payload
+            _admin_cache["ts"] = now
+            return self._send_json(200, payload)
 
         return self._serve_static(path)
 

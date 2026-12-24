@@ -212,6 +212,17 @@ class TursoClient:
             return self._mem_rooms.get(room_code)
 
     # ---------- Admin Config (Players, Baskets, Sequence) ----------
+    def get_all_admin_config(self):
+        try:
+            rows = self.execute("SELECT cfg_key, value_json FROM ipl_admin_config")
+            out = {}
+            for r in rows:
+                if r.get("value_json"):
+                    out[r["cfg_key"]] = json.loads(r["value_json"])
+            return out
+        except Exception:
+            return getattr(self, "_mem_admin", {})
+
     def get_admin_config(self, cfg_key: str):
         try:
             rows = self.execute("SELECT value_json FROM ipl_admin_config WHERE cfg_key = ?", [cfg_key])
