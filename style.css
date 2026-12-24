@@ -569,9 +569,40 @@ small, .mute { color: var(--mute); }
 
 .sold-details {
   margin-top: 12px;
-  font-size: clamp(20px, 3vw, 30px);
-  font-weight: 600;
+  font-size: clamp(22px, 3.2vw, 32px);
+  font-weight: 700;
   color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.sold-team-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(15, 33, 80, 0.88);
+  border: 2px solid var(--gold);
+}
+
+.sold-team-row .team-logo {
+  width: 48px;
+  height: 48px;
+  margin-right: 0;
+}
+
+.mobile-bid-inline {
+  display: none;
+}
+
+.player-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .sold-price {
@@ -648,4 +679,5 @@ small, .mute { color: var(--mute); }
   .trophy-stage { width: 210px; height: 250px; }
   .trophy-parts { width: 195px; height: 235px; }
   td, th { padding: 5px 6px; font-size: 13px; }
+  .mobile-bid-inline { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
 }

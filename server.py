@@ -54,6 +54,7 @@ except Exception as exc:
 room_locks_guard = threading.Lock()
 room_locks = {}
 room_subscribers = {}  # code -> set of queue.Queue
+room_cache = {}  # code -> {"room_code", "host_id", "S", "msg", "updated_at"}
 _admin_cache = {"data": None, "ts": 0.0}
 
 
@@ -62,6 +63,22 @@ def get_room_lock(code: str) -> threading.Lock:
         if code not in room_locks:
             room_locks[code] = threading.Lock()
         return room_locks[code]
+
+
+def get_room_cached(code: str):
+    if code in room_cache:
+        return room_cache[code]
+    room = db.get_room(code)
+    if room:
+        room_cache[code] = room
+    return room
+
+
+def save_room_fast(code: str, host_id: str, state: dict, msg: str):
+    room = {"room_code": code, "host_id": host_id, "S": state, "msg": msg, "updated_at": int(time.time())}
+    room_cache[code] = room
+    threading.Thread(target=db.save_room, args=(code, host_id, state, msg), daemon=True).start()
+    return room
 
 
 def notify_room(code: str, payload: dict):
@@ -171,9 +188,13 @@ class AuctionHandler(BaseHTTPRequestHandler):
             code = (qs.get("code") or [""])[0].strip().upper()
             if not code:
                 return self._send_json(400, {"error": "Missing room code"})
-            room = db.get_room(code)
+            with get_room_lock(code):
+                room = get_room_cached(code)
             if not room:
                 return self._send_json(404, {"error": "Room not found"})
+            client_v = (qs.get("v") or [None])[0]
+            if client_v is not None and str(room["S"].get("v", 0)) == str(client_v):
+                return self._send_json(200, {"unchanged": True, "v": room["S"].get("v", 0)})
             return self._send_json(200, {"room": room})
 
         if path == "/api/room/stream":
@@ -190,7 +211,8 @@ class AuctionHandler(BaseHTTPRequestHandler):
             with room_locks_guard:
                 room_subscribers.setdefault(code, set()).add(q)
             try:
-                room = db.get_room(code)
+                with get_room_lock(code):
+                    room = get_room_cached(code)
                 if room:
                     self.wfile.write(f"data: {json.dumps({'S': room['S'], 'msg': room['msg']})}\n\n".encode("utf-8"))
                     self.wfile.flush()
@@ -304,12 +326,23 @@ class AuctionHandler(BaseHTTPRequestHandler):
             code = str(body.get("roomCode", "")).strip().upper()
             state = body.get("state")
             msg = str(body.get("msg", ""))
+            expected_v = body.get("expectedVersion")
             if not code or not state:
                 return self._send_json(400, {"error": "Missing roomCode or state"})
             with get_room_lock(code):
-                db.save_room(code, uid, state, msg)
+                existing = get_room_cached(code)
+                if existing and existing.get("S") and expected_v is not None:
+                    cur_v = existing["S"].get("v", 0)
+                    if expected_v < cur_v:
+                        return self._send_json(409, {
+                            "error": "Stale room state",
+                            "S": existing["S"],
+                            "msg": existing.get("msg", ""),
+                        })
+                state["v"] = (existing["S"].get("v", 0) if existing and existing.get("S") else 0) + 1
+                save_room_fast(code, uid, state, msg)
                 notify_room(code, {"S": state, "msg": msg})
-            return self._send_json(200, {"ok": True})
+            return self._send_json(200, {"ok": True, "v": state["v"]})
 
         if path == "/api/room/join":
             uid = self._current_user()
@@ -322,7 +355,7 @@ class AuctionHandler(BaseHTTPRequestHandler):
             prof = db.get_user(uid)
             player_name = prof["name"] if prof else uid
             with get_room_lock(code):
-                room = db.get_room(code)
+                room = get_room_cached(code)
                 if not room or not room.get("S"):
                     return self._send_json(404, {"error": "Room not found"})
                 state = room["S"]
@@ -337,8 +370,9 @@ class AuctionHandler(BaseHTTPRequestHandler):
                 if any(h["teamIdx"] == team_idx for h in humans):
                     return self._send_json(409, {"error": "That franchise was just claimed by another friend. Pick another."})
                 humans.append({"teamIdx": team_idx, "name": player_name, "userId": uid})
+                state["v"] = state.get("v", 0) + 1
                 join_msg = f"{player_name} joined as {state['teams'][team_idx]['n']}!"
-                db.save_room(code, room.get("host_id", ""), state, join_msg)
+                save_room_fast(code, room.get("host_id", ""), state, join_msg)
                 notify_room(code, {"S": state, "msg": join_msg})
                 return self._send_json(200, {"S": state, "msg": join_msg, "teamIdx": team_idx})
 
@@ -353,7 +387,7 @@ class AuctionHandler(BaseHTTPRequestHandler):
             prof = db.get_user(uid)
             sender_name = prof["name"] if prof else uid
             with get_room_lock(code):
-                room = db.get_room(code)
+                room = get_room_cached(code)
                 if not room or not room.get("S"):
                     return self._send_json(404, {"error": "Room not found"})
                 state = room["S"]
@@ -361,7 +395,8 @@ class AuctionHandler(BaseHTTPRequestHandler):
                 chat.append({"userId": uid, "name": sender_name, "text": text[:240], "ts": int(time.time())})
                 if len(chat) > 60:
                     state["chat"] = chat[-60:]
-                db.save_room(code, room.get("host_id", ""), state, room.get("msg", ""))
+                state["v"] = state.get("v", 0) + 1
+                save_room_fast(code, room.get("host_id", ""), state, room.get("msg", ""))
                 notify_room(code, {"S": state, "msg": room.get("msg", "")})
                 return self._send_json(200, {"S": state})
 
@@ -379,7 +414,7 @@ class AuctionHandler(BaseHTTPRequestHandler):
             if not code or team_idx is None:
                 return self._send_json(400, {"error": "Missing roomCode or teamIdx"})
             with get_room_lock(code):
-                room = db.get_room(code)
+                room = get_room_cached(code)
                 if not room or not room.get("S"):
                     return self._send_json(404, {"error": "Room not found"})
                 state = room["S"]
@@ -406,8 +441,9 @@ class AuctionHandler(BaseHTTPRequestHandler):
                 state["bidder"] = team_idx
                 state["t"] = 5
                 state["paused"] = False
+                state["v"] = state.get("v", 0) + 1
                 state.setdefault("log", []).insert(0, f"{bid_label} bids ₹{next_amount} L" if next_amount < 100 else f"{bid_label} bids ₹{next_amount / 100:.2f} Cr")
-                db.save_room(code, room.get("host_id", ""), state, room.get("msg", ""))
+                save_room_fast(code, room.get("host_id", ""), state, room.get("msg", ""))
                 notify_room(code, {"S": state, "msg": room.get("msg", "")})
                 return self._send_json(200, {"S": state, "msg": room.get("msg", "")})
 

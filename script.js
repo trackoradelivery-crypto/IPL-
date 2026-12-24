@@ -110,7 +110,25 @@ let myRoomCode = '';
 let myJoinedTeamIdx = null; // null = host/all-local, number = joined specific team via room code
 let bc = null;
 let roomSSE = null;
+let roomPollTimer = null;
 let bidInFlight = false;
+let lastSeenEventSeq = 0;
+
+function applyIncomingRoomState(nextS, nextMsg) {
+  if (!nextS) return;
+  const curV = S && typeof S.v === 'number' ? S.v : 0;
+  const incV = typeof nextS.v === 'number' ? nextS.v : 0;
+  if (S && S.roomCode === nextS.roomCode && incV < curV) return;
+  S = nextS;
+  if (nextMsg !== undefined) msg = nextMsg;
+  if (S.lastEvent && S.lastEvent.seq && S.lastEvent.seq > lastSeenEventSeq) {
+    lastSeenEventSeq = S.lastEvent.seq;
+    if (S.lastEvent.type === 'sold') {
+      triggerSoldCelebration(S.lastEvent.player, S.lastEvent.team, S.lastEvent.human, S.lastEvent.price, S.lastEvent.teamIdx);
+    }
+  }
+  render();
+}
 
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const cr = l => l < 100 ? '₹' + l + ' L' : '₹' + (l / 100).toFixed(2) + ' Cr';
@@ -135,7 +153,19 @@ function save() {
   if (!user) return;
   api('/api/game', { method: 'POST', body: JSON.stringify({ state: S }) }).catch(() => {});
   if (S && S.mode === 'friends' && S.roomCode) {
-    api('/api/room', { method: 'POST', body: JSON.stringify({ roomCode: S.roomCode, state: S, msg }) }).catch(() => {});
+    const expectedVersion = typeof S.v === 'number' ? S.v : 0;
+    fetch('/api/room', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomCode: S.roomCode, state: S, msg, expectedVersion })
+    }).then(r => r.json().then(d => ({ ok: r.ok, status: r.status, d }))).then(({ ok, status, d }) => {
+      if (ok && d.v) {
+        if (S && d.v > (S.v || 0)) S.v = d.v;
+      } else if (status === 409 && d.S) {
+        applyIncomingRoomState(d.S, d.msg);
+      }
+    }).catch(() => {});
     if (bc) bc.postMessage({ type: 'state', S, msg });
   }
 }
@@ -143,16 +173,15 @@ function save() {
 function connectRoomChannel(code) {
   if (bc) { try { bc.close(); } catch {} bc = null; }
   if (roomSSE) { try { roomSSE.close(); } catch {} roomSSE = null; }
+  if (roomPollTimer) { clearInterval(roomPollTimer); roomPollTimer = null; }
   if (!code) return;
   if (typeof BroadcastChannel !== 'undefined') {
     bc = new BroadcastChannel('ipl_auction_' + code);
     bc.onmessage = e => {
       const d = e.data;
       if (!d) return;
-      if (d.type === 'state' && S) {
-        S = d.S;
-        msg = d.msg || '';
-        render();
+      if (d.type === 'state' && d.S) {
+        applyIncomingRoomState(d.S, d.msg);
       } else if (d.type === 'bid' && myJoinedTeamIdx === null && S && S.cur != null) {
         bid(d.teamIdx);
       }
@@ -163,14 +192,22 @@ function connectRoomChannel(code) {
     roomSSE.onmessage = e => {
       try {
         const d = JSON.parse(e.data);
-        if (d && d.S) {
-          S = d.S;
-          if (d.msg !== undefined) msg = d.msg;
-          render();
-        }
+        if (d && d.S) applyIncomingRoomState(d.S, d.msg);
       } catch {}
     };
   }
+  roomPollTimer = setInterval(() => {
+    if (!S || S.mode !== 'friends' || S.roomCode !== code) return;
+    const v = typeof S.v === 'number' ? S.v : 0;
+    fetch(`/api/room?code=${encodeURIComponent(code)}&v=${v}`, { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d && !d.unchanged && d.room && d.room.S) {
+          applyIncomingRoomState(d.room.S, d.room.msg);
+        }
+      })
+      .catch(() => {});
+  }, 600);
 }
 
 const av = p => p.photo
@@ -398,8 +435,8 @@ async function bid(t) {
   render();
 }
 
-function triggerSoldCelebration(playerName, teamName, humanName, price) {
-  soldCelebration = { player: playerName, team: teamName, human: humanName, price };
+function triggerSoldCelebration(playerName, teamName, humanName, price, teamIdx = null) {
+  soldCelebration = { player: playerName, team: teamName, human: humanName, price, teamIdx };
   clearTimeout(soldTimer);
   soldTimer = setTimeout(() => {
     soldCelebration = null;
@@ -408,22 +445,27 @@ function triggerSoldCelebration(playerName, teamName, humanName, price) {
 }
 
 function close_() {
+  if (S.mode === 'friends' && S.host !== user) return;
   const id = S.cur, t = S.bidder;
   if (t < 0) {
     S.unsold.push(id); S.hist.unshift({ id, t, price: 0 });
     msg = P[id].n + ' is UNSOLD';
+    S.lastEvent = { type: 'unsold', id, player: P[id].n, seq: Date.now() };
   } else {
     S.teams[t].squad.push({ id, price: S.bid }); S.hist.unshift({ id, t, price: S.bid });
     const h = humanOf(t);
     msg = `SOLD! ${P[id].n} to ${S.teams[t].n}${h ? ` (${h.name})` : ' [AI]'} for ${cr(S.bid)}`;
-    triggerSoldCelebration(P[id].n, S.teams[t].n, h ? h.name : '', S.bid);
+    S.lastEvent = { type: 'sold', id, player: P[id].n, team: S.teams[t].n, teamIdx: t, human: h ? h.name : '', price: S.bid, seq: Date.now() };
+    lastSeenEventSeq = S.lastEvent.seq;
+    triggerSoldCelebration(P[id].n, S.teams[t].n, h ? h.name : '', S.bid, t);
   }
   nextLot();
   save();
 }
 
-// instant lot: AI decides for every team
+// instant lot: AI decides for every team (host only in Friends mode)
 function quick() {
+  if (S.mode === 'friends' && S.host !== user) return;
   const p = P[S.cur];
   for (;;) {
     const a = next(), c = S.teams.map((_, i) => i).filter(i => i != S.bidder && a <= S.val[i] && can(i, p, a));
@@ -593,7 +635,22 @@ const V = {
 
       <div class="grid">
         <div class="card">
-          ${av(p)}
+          <div class="player-card-top">
+            ${av(p)}
+            ${(() => {
+              const bidTeam = isFriends ? (mySlot ? mySlot.teamIdx : -1) : S.mine;
+              if (bidTeam < 0) return '';
+              const dis = S.bidder == bidTeam || !can(bidTeam, p, next());
+              return `
+                <div class="mobile-bid-inline">
+                  <small style="color:var(--gold);font-weight:700">${cr(S.bid || p.base)}</small>
+                  <button class="go" onclick="bid(${bidTeam})" ${dis ? 'disabled' : ''}>
+                    ${S.bidder == bidTeam ? 'Leading' : `Bid ${cr(next())}`}
+                  </button>
+                </div>
+              `;
+            })()}
+          </div>
           <h2>${p.n}</h2>
           ${p.role} · ${p.c}${os(p) ? ' ✈' : ''}<br>
           Base ${cr(p.base)} · Rating ${p.r}<br>
@@ -671,7 +728,7 @@ const V = {
             const h = humanOf(i);
             const ctrl = h ? `<span class="badge badge-human">${esc(h.name)}</span>` : `<span class="badge badge-ai">AI</span>`;
             return [
-              esc(S.teams[i].n),
+              teamLogo(i) + esc(S.teams[i].n),
               ctrl,
               rating(i),
               q.length + (q.length < MIN ? ' (min 18)' : ''),
@@ -685,7 +742,7 @@ const V = {
       <div class="grid" style="margin-top:12px">
         ${S.teams.map((t, i) => `
           <details class="card">
-            <summary>${esc(t.n)} ${humanOf(i) ? `(${esc(humanOf(i).name)})` : '[AI]'}</summary>
+            <summary>${teamLogo(i)}${esc(t.n)} ${humanOf(i) ? `(${esc(humanOf(i).name)})` : '[AI]'}</summary>
             ${table(['Player', 'Role', 'Price'], t.squad.map(x => [P[x.id].n + (xi(i).includes(P[x.id]) ? ' ★' : ''), P[x.id].role, cr(x.price)]))}
           </details>
         `).join('')}
@@ -717,7 +774,7 @@ const V = {
         ${top.map(h => P[h.id].n + ' ' + cr(h.price)).join('<br>')}
       </div>
       <div class="card" style="margin-top:12px">
-        ${table(['Player', 'Result', 'Team', 'Price'], S.hist.map(h => [P[h.id].n, h.t < 0 ? '<span class="unsold">UNSOLD</span>' : '<span class="sold">SOLD</span>', h.t < 0 ? '' : esc(S.teams[h.t].n), h.t < 0 ? '' : cr(h.price)]))}
+        ${table(['Player', 'Result', 'Team', 'Price'], S.hist.map(h => [P[h.id].n, h.t < 0 ? '<span class="unsold">UNSOLD</span>' : '<span class="sold">SOLD</span>', h.t < 0 ? '' : teamLogo(h.t) + esc(S.teams[h.t].n), h.t < 0 ? '' : cr(h.price)]))}
       </div>
     `;
   },
@@ -750,7 +807,7 @@ function filter() {
   const match = p => (p.n + p.c).toLowerCase().includes(q) && (!role || p.role == role);
   const rowOf = p => {
     const h = S.hist.find(h => h.id == p.id && h.t >= 0);
-    return [p.n, p.role, p.c, cr(p.base), p.r, p.runs, p.wk, h ? esc(S.teams[h.t].n) : 'Available'];
+    return [p.n, p.role, p.c, cr(p.base), p.r, p.runs, p.wk, h ? teamLogo(h.t) + esc(S.teams[h.t].n) : 'Available'];
   };
 
   let html = '';
@@ -1148,7 +1205,13 @@ function render() {
           return `<div class="confetti-piece" style="left:${leftPct}%;background:${colors[i % colors.length]};animation-delay:${delay}s"></div>`;
         }).join('')}
         <div class="sold-banner">SOLD!</div>
-        <div class="sold-details">${esc(soldCelebration.player)} → ${esc(soldCelebration.team)}${soldCelebration.human ? ` (${esc(soldCelebration.human)})` : ''}</div>
+        <div class="sold-details">
+          <div>${esc(soldCelebration.player)}</div>
+          <div class="sold-team-row">
+            ${soldCelebration.teamIdx !== null && soldCelebration.teamIdx !== undefined ? teamLogo(soldCelebration.teamIdx) : ''}
+            <span>${esc(soldCelebration.team)}${soldCelebration.human ? ` (${esc(soldCelebration.human)})` : ''}</span>
+          </div>
+        </div>
         <div class="sold-price">${cr(soldCelebration.price)}</div>
         <small style="color:var(--mute);margin-top:14px">Click anywhere to continue</small>
       </div>
