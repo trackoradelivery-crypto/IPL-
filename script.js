@@ -51,6 +51,30 @@ let hostTeamIdx = 0;
 let soldCelebration = null;
 let soldTimer = null;
 let audioCtx = null;
+let gameToastMsg = '';
+let gameToastType = 'info';
+let gameToastTimer = null;
+let pendingGameConfirm = null;
+
+function showGameToast(text, type = 'info') {
+  gameToastMsg = text;
+  gameToastType = type;
+  clearTimeout(gameToastTimer);
+  gameToastTimer = setTimeout(() => { gameToastMsg = ''; render(); }, 3000);
+  render();
+}
+
+function askGameConfirm(message, onConfirm, confirmLabel = 'Confirm', danger = false) {
+  pendingGameConfirm = { message, onConfirm, confirmLabel, danger };
+  render();
+}
+
+function resolveGameConfirm(ok) {
+  const act = pendingGameConfirm?.onConfirm;
+  pendingGameConfirm = null;
+  render();
+  if (ok && act) act();
+}
 
 function teamLogo(idx) {
   const url = adminLogos && adminLogos[String(idx)];
@@ -87,6 +111,7 @@ async function syncAdminCatalog() {
     adminSequence = Array.isArray(data.sequence) ? data.sequence : [];
     adminLogos = data.logos || {};
     if (data.policy) adminPolicy = data.policy;
+    if (S && view === 'Auction') render();
   } catch {}
 }
 
@@ -210,9 +235,12 @@ function connectRoomChannel(code) {
   }, 600);
 }
 
-const av = p => p.photo
-  ? `<img class="av" src="${p.photo}" alt="">`
-  : `<div class="av">${p.n.split(' ').map(w => w[0]).join('').slice(0, 2)}</div>`;
+const av = p => {
+  const init = esc(p.n.split(' ').map(w => w[0]).join('').slice(0, 2));
+  return p.photo
+    ? `<img class="av" src="${esc(p.photo)}" alt="${esc(p.n)}" onerror="this.outerHTML='<div class=\\'av\\'>${init}</div>'">`
+    : `<div class="av">${init}</div>`;
+};
 
 function value(t, p) {
   const q = squad(t), same = q.filter(x => x.role == p.role).length, need = { BAT: 7, WK: 3, AR: 5, BOWL: 8 }[p.role];
@@ -285,10 +313,11 @@ function downloadBasketsPDF() {
   </body></html>`;
 
   const win = window.open('', '_blank');
-  if (!win) return alert('Please allow pop-ups to download the Baskets PDF.');
+  if (!win) return showGameToast('Please allow pop-ups in your browser to download the Baskets PDF.', 'error');
   win.document.open();
   win.document.write(html);
   win.document.close();
+  showGameToast('Opened Baskets PDF print preview.', 'success');
 }
 
 function newGame(mine, name) {
@@ -349,9 +378,9 @@ function startFriendsGame() {
 
 async function joinFriendsRoom() {
   const code = joinCodeInput.trim().toUpperCase();
-  if (!code) return alert('Enter a Room Code.');
+  if (!code) return showGameToast('Please enter a Room Code.', 'error');
   const selEl = document.getElementById('joinTeamSel');
-  if (!selEl) return alert('No available franchise selected.');
+  if (!selEl) return showGameToast('No available franchise selected.', 'error');
   const teamIdx = +selEl.value;
   try {
     const res = await api('/api/room/join', {
@@ -365,7 +394,7 @@ async function joinFriendsRoom() {
     connectRoomChannel(code);
     render();
   } catch (e) {
-    alert(e.message || 'Could not join room.');
+    showGameToast(e.message || 'Could not join room.', 'error');
   }
 }
 
@@ -386,7 +415,7 @@ async function sendRoomChat() {
       render();
     }
   } catch (e) {
-    alert(e.message || 'Failed to send chat.');
+    showGameToast(e.message || 'Failed to send chat.', 'error');
   }
 }
 
@@ -559,7 +588,7 @@ function match(a, b, table) {
 }
 
 function season() {
-  if (S.teams.some((_, i) => xi(i).length < 11)) return alert('Every team needs a legal XI. Finish the auction first.');
+  if (S.teams.some((_, i) => xi(i).length < 11)) return showGameToast('Every team needs a legal XI (min 11 players). Finish the auction first.', 'error');
   const table = S.teams.map((_, t) => ({ t, p: 0, w: 0, l: 0, pts: 0, nrr: 0 }));
   S.season = { runs: {}, wk: {}, log: [] };
   for (let i = 0; i < 10; i++) for (let j = i + 1; j < 10; j++) match(i, j, table);
@@ -723,9 +752,9 @@ const V = {
           ${!isGuest ? `
             <button onclick="S.paused=!S.paused;save();render()">${S.paused ? 'Start clock' : 'Pause'}</button>
             <button onclick="quick();render()">Auto-resolve lot</button>
-            <button onclick="if(confirm('Mark this player unsold and skip to next lot?')){S.bidder=-1;close_();render()}">Skip Lot</button>
-            <button onclick="if(confirm('AI will finish every lot, including human bids. Continue?')){while(S.cur!=null)quick();render()}">Simulate rest</button>
-            <button style="border-color:var(--red);color:#ffb3bc" onclick="if(confirm('End the auction now and proceed to tournament?')){S.cur=null;msg='Auction ended by Host';save();render()}">End Auction</button>
+            <button onclick="askGameConfirm('Mark this player UNSOLD and skip to the next lot?',()=>{S.bidder=-1;close_();render()},'Skip Lot')">Skip Lot</button>
+            <button onclick="askGameConfirm('AI will finish every remaining lot, including human bids. Continue?',()=>{while(S.cur!=null)quick();render()},'Simulate Rest')">Simulate rest</button>
+            <button style="border-color:var(--red);color:#ffb3bc" onclick="askGameConfirm('End the auction now and proceed to the tournament?',()=>{S.cur=null;msg='Auction ended by Host';save();render()},'End Auction',true)">End Auction</button>
           ` : '<small class="mute">Host controls the auction timer &amp; game flow</small>'}
           <button class="secondary" style="margin-top:6px" onclick="downloadBasketsPDF()">Download Baskets PDF</button>
         </div>
@@ -1214,7 +1243,7 @@ function render() {
       <div class="topbar">
         <h1 style="margin:0;font-size:34px;color:var(--gold)">Friends Room Lobby · ${esc(S.roomCode)}</h1>
         <nav style="margin:0">
-          <button onclick="if(confirm('Leave this room?')){S=null;myJoinedTeamIdx=null;dashMode='home';save();render()}">Leave Room</button>
+          <button onclick="askGameConfirm('Leave this Friends Room?',()=>{S=null;myJoinedTeamIdx=null;dashMode='home';save();render()},'Leave Room',true)">Leave Room</button>
           <button onclick="logoutUser()">Log out</button>
         </nav>
       </div>
@@ -1247,7 +1276,7 @@ function render() {
       <h1 style="margin:0;font-size:34px;color:var(--gold)">${headerTitle}</h1>
       <nav style="margin:0">
         ${Object.keys(V).map(k => `<button class="${k == view ? 'go' : ''}" onclick="view='${k}';render()">${k}</button>`).join('')}
-        <button onclick="if(confirm('Leave this game and return to mode selection?')){S=null;myJoinedTeamIdx=null;dashMode='home';save();render()}">Modes / New Game</button>
+        <button onclick="askGameConfirm('Leave this game and return to mode selection?',()=>{S=null;myJoinedTeamIdx=null;dashMode='home';save();render()},'Leave Game',true)">Modes / New Game</button>
         <button onclick="logoutUser()">Log out</button>
       </nav>
     </div>
@@ -1272,6 +1301,19 @@ function render() {
         <small style="color:var(--mute);margin-top:14px">Click anywhere to continue</small>
       </div>
     ` : ''}
+    ${gameToastMsg ? `<div class="game-toast ${gameToastType}">${esc(gameToastMsg)}</div>` : ''}
+    ${pendingGameConfirm ? `
+      <div class="modal-backdrop">
+        <div class="modal-box">
+          <h3 style="font-size:26px;color:var(--gold);margin-top:0">Confirm Action</h3>
+          <p style="margin:8px 0 18px">${esc(pendingGameConfirm.message)}</p>
+          <div style="display:flex;gap:10px;justify-content:flex-end">
+            <button onclick="resolveGameConfirm(false)">Cancel</button>
+            <button class="${pendingGameConfirm.danger ? '' : 'go'}" style="${pendingGameConfirm.danger ? 'border-color:var(--red);color:#ffb3bc;background:rgba(255,84,104,0.18)' : ''}" onclick="resolveGameConfirm(true)">${esc(pendingGameConfirm.confirmLabel)}</button>
+          </div>
+        </div>
+      </div>
+    ` : ''}
   `;
   if (view == 'Players') filter();
 }
@@ -1284,7 +1326,7 @@ async function lookupRoom() {
     previewRoomData = room;
   } catch {
     previewRoomData = null;
-    alert('No active room found for code ' + code);
+    showGameToast('No active room found for code ' + code, 'error');
   }
   render();
 }

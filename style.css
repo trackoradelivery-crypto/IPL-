@@ -666,6 +666,53 @@ small, .mute { color: var(--mute); }
   color: var(--gold);
 }
 
+.game-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: #0f2150;
+  border: 1px solid var(--gold);
+  color: var(--gold);
+  padding: 12px 18px;
+  border-radius: 10px;
+  font-weight: 600;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.55);
+  z-index: 9500;
+}
+
+.game-toast.error {
+  background: #3a101d;
+  border-color: var(--red);
+  color: #ffb3bc;
+}
+
+.game-toast.success {
+  background: #0d2f2b;
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 11, 32, 0.78);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  z-index: 9600;
+  padding: 16px;
+}
+
+.modal-box {
+  width: 100%;
+  max-width: 420px;
+  background: rgba(11, 24, 62, 0.96);
+  border: 1px solid var(--gold);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
 /* ---------- Mobile-Friendly Responsive Layout ---------- */
 @media (max-width: 640px) {
   main { padding: 10px; }
