@@ -159,7 +159,7 @@ const cr = l => l < 100 ? '₹' + l + ' L' : '₹' + (l / 100).toFixed(2) + ' Cr
 const inc = b => b < 100 ? 5 : b < 200 ? 10 : b < 300 ? 20 : 25;
 const byId = id => P.find(x => x.id == id);
 const squad = t => S.teams[t].squad.map(x => byId(x.id)).filter(Boolean);
-const os = p => p.c != 'India';
+const os = p => String(p?.c || '').trim().toLowerCase() !== 'india';
 const spent = t => S.teams[t].squad.reduce((a, x) => a + x.price, 0);
 const left = t => PURSE - spent(t);
 const can = (t, p, pr) => {
@@ -476,7 +476,8 @@ async function bid(t) {
           expectedBid: S.bid,
           nextAmount: a,
           label,
-          isAi: !isHuman(t)
+          isAi: !isHuman(t),
+          isOverseas: os(p)
         })
       });
       if (res.S) S = res.S;
@@ -746,7 +747,9 @@ const V = {
           <h2 style="${!S.paused && S.t <= 2 ? 'color:var(--red)' : ''}">${S.paused ? 'Paused (5s)' : S.t + 's' + (S.t <= 2 ? ' ⚠' : '')}</h2>
 
           ${!isFriends ? `
-            <button class="go" onclick="bid(S.mine)" ${S.bidder == S.mine || !can(S.mine, p, next()) ? 'disabled' : ''}>Bid ${cr(next())}</button>
+            <button class="go" onclick="bid(S.mine)" ${S.bidder == S.mine || !can(S.mine, p, next()) ? 'disabled' : ''}>
+              ${(os(p) && squad(S.mine).filter(os).length >= OS) ? 'Overseas Limit (8/8)' : `Bid ${cr(next())}`}
+            </button>
           ` : ''}
 
           ${!isGuest ? `
@@ -776,7 +779,7 @@ const V = {
                   </div>
                   <small>Purse: ${cr(left(t))} · Squad: ${squad(t).length}/25 · OS: ${squad(t).filter(os).length}/8</small>
                   <button class="go" onclick="bid(${t})" ${disabled ? 'disabled' : ''}>
-                    ${S.bidder == t ? 'Highest Bidder' : `Bid ${cr(next())}`}
+                    ${S.bidder == t ? 'Highest Bidder' : (os(p) && squad(t).filter(os).length >= OS) ? 'Overseas Limit (8/8)' : `Bid ${cr(next())}`}
                   </button>
                 </div>
               `;

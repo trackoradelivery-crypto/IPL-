@@ -463,6 +463,19 @@ class AuctionHandler(BaseHTTPRequestHandler):
                         "S": state,
                         "msg": room.get("msg", ""),
                     })
+                # Enforce max 8 overseas (non-Indian) players per team
+                is_os_lot = bool(body.get("isOverseas"))
+                if is_os_lot:
+                    players_cfg = db.get_admin_config("players") or []
+                    os_ids = {p.get("id") for p in players_cfg if str(p.get("c", "")).strip().lower() != "india"}
+                    team_squad = state.get("teams", [])[team_idx].get("squad", [])
+                    os_count = sum(1 for item in team_squad if item.get("id") in os_ids)
+                    if os_count >= 8:
+                        return self._send_json(400, {
+                            "error": "Overseas limit reached (max 8 non-Indian players per team).",
+                            "S": state,
+                            "msg": room.get("msg", ""),
+                        })
                 state["bid"] = next_amount
                 state["bidder"] = team_idx
                 state["t"] = 5
