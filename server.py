@@ -128,6 +128,9 @@ class AuctionHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        if path in ("/health", "/healthz"):
+            return self._send_json(200, {"status": "ok", "service": "ipl-auction-game"})
+
         if path == "/api/me":
             uid = self._current_user()
             if not uid:
