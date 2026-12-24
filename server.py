@@ -161,6 +161,23 @@ class AuctionHandler(BaseHTTPRequestHandler):
         if path in ("/health", "/healthz"):
             return self._send_json(200, {"status": "ok", "service": "ipl-auction-game"})
 
+        if path.startswith("/api/img/"):
+            img_id = path[len("/api/img/"):]
+            data_url = db.get_image(img_id)
+            if not data_url or "," not in data_url:
+                self.send_error(404, "Image not found")
+                return
+            header, b64 = data_url.split(",", 1)
+            ctype = header[5:].split(";", 1)[0] if (header.startswith("data:") and ";" in header) else "image/webp"
+            raw = base64.b64decode(b64)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=31536000")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path == "/api/me":
             uid = self._current_user()
             if not uid:

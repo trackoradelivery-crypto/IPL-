@@ -28,7 +28,6 @@ async function api(url, opts = {}) {
 const RAW = `Virat Kohli,BAT,India,200,95;Rohit Sharma,BAT,India,200,90;Shubman Gill,BAT,India,200,91;Yashasvi Jaiswal,BAT,India,200,90;Suryakumar Yadav,BAT,India,200,90;Shreyas Iyer,BAT,India,200,89;Ruturaj Gaikwad,BAT,India,200,85;Rinku Singh,BAT,India,100,81;Tilak Varma,BAT,India,150,85;Travis Head,BAT,Australia,200,90;David Miller,BAT,South Africa,150,82;Harry Brook,BAT,England,200,81;Devon Conway,BAT,New Zealand,150,81;KL Rahul,WK,India,200,89;Rishabh Pant,WK,India,200,87;Sanju Samson,WK,India,200,88;Ishan Kishan,WK,India,200,85;Jitesh Sharma,WK,India,100,78;Dhruv Jurel,WK,India,100,79;Jos Buttler,WK,England,200,90;Heinrich Klaasen,WK,South Africa,200,91;Nicholas Pooran,WK,West Indies,200,90;Phil Salt,WK,England,200,85;Quinton de Kock,WK,South Africa,100,81;Hardik Pandya,AR,India,200,90;Ravindra Jadeja,AR,India,200,87;Axar Patel,AR,India,200,87;Abhishek Sharma,AR,India,200,91;Washington Sundar,AR,India,150,80;Shivam Dube,AR,India,150,83;Sunil Narine,AR,West Indies,200,90;Andre Russell,AR,West Indies,200,83;Cameron Green,AR,Australia,200,85;Marco Jansen,AR,South Africa,150,83;Sam Curran,AR,England,200,80;Mitchell Marsh,AR,Australia,200,85;Liam Livingstone,AR,England,200,80;Jasprit Bumrah,BOWL,India,200,97;Arshdeep Singh,BOWL,India,200,88;Mohammed Siraj,BOWL,India,200,84;Mohammed Shami,BOWL,India,200,82;Kuldeep Yadav,BOWL,India,200,88;Yuzvendra Chahal,BOWL,India,200,84;Varun Chakaravarthy,BOWL,India,200,89;Ravi Bishnoi,BOWL,India,200,80;Bhuvneshwar Kumar,BOWL,India,200,84;Prasidh Krishna,BOWL,India,150,83;Harshit Rana,BOWL,India,100,79;Rashid Khan,BOWL,Afghanistan,200,91;Noor Ahmad,BOWL,Afghanistan,150,85;Trent Boult,BOWL,New Zealand,200,86;Josh Hazlewood,BOWL,Australia,200,91;Pat Cummins,BOWL,Australia,200,87;Mitchell Starc,BOWL,Australia,200,88;Kagiso Rabada,BOWL,South Africa,200,85;Jofra Archer,BOWL,England,200,85;Matheesha Pathirana,BOWL,Sri Lanka,200,80;Wanindu Hasaranga,BOWL,Sri Lanka,200,79`;
 const R = Math.random, rnd = n => Math.floor(R() * n);
 const P = RAW.split(';').map(s => { const [n, role, c, b, r] = s.split(','); return { n, role, c, base: +b, r: +r }; });
-for (let i = 1; P.length < 220; i++) P.push({ n: 'Uncapped Prospect ' + i, role: ['BAT', 'BOWL', 'AR', 'WK'][i % 4], c: i % 7 ? 'India' : 'Australia', base: FLOOR, r: 55 + rnd(18) });
 P.forEach((p, i) => {
   p.id = i; p.photo = '';
   p.m = 10 + rnd(p.r);
@@ -133,7 +132,8 @@ function applyIncomingRoomState(nextS, nextMsg) {
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const cr = l => l < 100 ? '₹' + l + ' L' : '₹' + (l / 100).toFixed(2) + ' Cr';
 const inc = b => b < 100 ? 5 : b < 200 ? 10 : b < 300 ? 20 : 25;
-const squad = t => S.teams[t].squad.map(x => P[x.id]);
+const byId = id => P.find(x => x.id == id);
+const squad = t => S.teams[t].squad.map(x => byId(x.id)).filter(Boolean);
 const os = p => p.c != 'India';
 const spent = t => S.teams[t].squad.reduce((a, x) => a + x.price, 0);
 const left = t => PURSE - spent(t);
@@ -141,7 +141,7 @@ const can = (t, p, pr) => {
   const q = squad(t);
   return q.length < MAX && !(os(p) && q.filter(os).length >= OS) && pr <= left(t) - Math.max(0, MIN - q.length - 1) * FLOOR;
 };
-const next = () => S.bidder < 0 ? P[S.cur].base : S.bid + inc(S.bid);
+const next = () => S.bidder < 0 ? (byId(S.cur)?.base || FLOOR) : S.bid + inc(S.bid);
 const isHuman = t => S && Array.isArray(S.humans) ? S.humans.some(h => h.teamIdx === t) : t === S?.mine;
 const humanOf = t => S && Array.isArray(S.humans) ? S.humans.find(h => h.teamIdx === t) : null;
 
@@ -229,7 +229,7 @@ function buildOrder() {
   for (const bName of adminSequence) {
     const ids = adminBaskets[bName] || [];
     for (const id of ids) {
-      if (P[id] && !used.has(id)) {
+      if (byId(id) && !used.has(id)) {
         used.add(id);
         basketOrder.push(id);
         basketMap[id] = bName;
@@ -237,12 +237,58 @@ function buildOrder() {
     }
   }
 
+  // If admin configured baskets with players, strictly follow ONLY that basket sequence
+  if (basketOrder.length > 0) {
+    return { order: basketOrder, basketMap };
+  }
+
   const rest = [...P]
     .filter(p => !used.has(p.id))
     .sort((a, b) => (b.r >= 88) - (a.r >= 88) || (b.base > 30) - (a.base > 30) || 'BAT AR WK BOWL'.indexOf(a.role) - 'BAT AR WK BOWL'.indexOf(b.role) || R() - .5)
     .map(p => p.id);
 
-  return { order: [...basketOrder, ...rest], basketMap };
+  return { order: rest, basketMap };
+}
+
+function downloadBasketsPDF() {
+  const sections = [];
+  const seq = adminSequence.length ? adminSequence : Object.keys(adminBaskets);
+  for (const bName of seq) {
+    const ids = (adminBaskets[bName] || []).filter(id => byId(id));
+    if (!ids.length) continue;
+    sections.push({ title: `Basket ${bName} (${ids.length} Players)`, list: ids.map(id => byId(id)) });
+  }
+  if (!sections.length) {
+    sections.push({ title: `All Auction Players (${P.length})`, list: P });
+  }
+
+  const rowsHtml = sec => sec.list.map((p, idx) => {
+    const h = S && S.hist ? S.hist.find(x => x.id === p.id) : null;
+    const status = h ? (h.t < 0 ? 'UNSOLD' : `SOLD → ${S.teams[h.t].n} (${cr(h.price)})`) : 'Available';
+    return `<tr><td>${idx + 1}</td><td><strong>${esc(p.n)}</strong></td><td>${esc(p.role)}</td><td>${esc(p.c)}</td><td>${cr(p.base)}</td><td>${p.r}</td><td>${p.runs}</td><td>${p.wk}</td><td>${esc(status)}</td></tr>`;
+  }).join('');
+
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>IPL Auction — Baskets PDF</title>
+  <style>
+    body{font-family:Arial,sans-serif;color:#111;padding:20px;font-size:12px}
+    h1{margin:0 0 4px;color:#0b183e}
+    h2{margin:18px 0 6px;color:#0b183e;border-bottom:2px solid #ffc531;padding-bottom:4px}
+    table{width:100%;border-collapse:collapse;margin-bottom:12px}
+    th,td{border:1px solid #ccc;padding:5px 7px;text-align:left}
+    th{background:#f4f6fb}
+    @media print{button{display:none}}
+  </style></head><body>
+  <h1>IPL Auction — Complete Basket List</h1>
+  <p>Generated on ${new Date().toLocaleString()} <button onclick="window.print()" style="margin-left:12px;padding:6px 12px;cursor:pointer">Save / Print PDF</button></p>
+  ${sections.map(sec => `<h2>${esc(sec.title)}</h2><table><tr><th>#</th><th>Player</th><th>Role</th><th>Country</th><th>Base</th><th>Rating</th><th>Runs</th><th>Wkts</th><th>Status</th></tr>${rowsHtml(sec)}</table>`).join('')}
+  <script>window.onload=()=>{setTimeout(()=>window.print(),250);}<\/script>
+  </body></html>`;
+
+  const win = window.open('', '_blank');
+  if (!win) return alert('Please allow pop-ups to download the Baskets PDF.');
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
 }
 
 function newGame(mine, name) {
@@ -345,7 +391,7 @@ async function sendRoomChat() {
 }
 
 function evaluateLotWithAI(lotId) {
-  const p = P[lotId];
+  const p = byId(lotId);
   if (!p) return;
   const teamsPayload = S.teams.map((t, i) => {
     const q = squad(i);
@@ -373,9 +419,10 @@ function evaluateLotWithAI(lotId) {
 
 function nextLot() {
   if (!S.q.length && !S.acc) { S.q = S.unsold; S.unsold = []; S.acc = true; }
+  S.q = S.q.filter(id => byId(id));
   if (!S.q.length || S.teams.every((t, i) => t.squad.length >= MAX || left(i) < FLOOR)) { S.cur = null; return; }
   S.cur = S.q.shift(); S.bid = 0; S.bidder = -1; S.log = []; S.t = 5; S.paused = true;
-  S.val = S.teams.map((_, i) => value(i, P[S.cur]));
+  S.val = S.teams.map((_, i) => value(i, byId(S.cur)));
   S.aiNote = 'Analyzing player performance with AI Brain...';
   S.aiSource = 'pending';
   evaluateLotWithAI(S.cur);
@@ -383,8 +430,8 @@ function nextLot() {
 
 async function bid(t) {
   if (!S || S.cur == null || bidInFlight) return;
-  const p = P[S.cur], a = next();
-  if (t == S.bidder || !can(t, p, a)) return;
+  const p = byId(S.cur), a = next();
+  if (!p || t == S.bidder || !can(t, p, a)) return;
 
   if (S.mode === 'friends' && S.roomCode) {
     bidInFlight = true;
@@ -446,18 +493,19 @@ function triggerSoldCelebration(playerName, teamName, humanName, price, teamIdx 
 
 function close_() {
   if (S.mode === 'friends' && S.host !== user) return;
-  const id = S.cur, t = S.bidder;
+  const id = S.cur, t = S.bidder, cp = byId(id);
+  const pname = cp ? cp.n : 'Player';
   if (t < 0) {
     S.unsold.push(id); S.hist.unshift({ id, t, price: 0 });
-    msg = P[id].n + ' is UNSOLD';
-    S.lastEvent = { type: 'unsold', id, player: P[id].n, seq: Date.now() };
+    msg = pname + ' is UNSOLD';
+    S.lastEvent = { type: 'unsold', id, player: pname, seq: Date.now() };
   } else {
     S.teams[t].squad.push({ id, price: S.bid }); S.hist.unshift({ id, t, price: S.bid });
     const h = humanOf(t);
-    msg = `SOLD! ${P[id].n} to ${S.teams[t].n}${h ? ` (${h.name})` : ' [AI]'} for ${cr(S.bid)}`;
-    S.lastEvent = { type: 'sold', id, player: P[id].n, team: S.teams[t].n, teamIdx: t, human: h ? h.name : '', price: S.bid, seq: Date.now() };
+    msg = `SOLD! ${pname} to ${S.teams[t].n}${h ? ` (${h.name})` : ' [AI]'} for ${cr(S.bid)}`;
+    S.lastEvent = { type: 'sold', id, player: pname, team: S.teams[t].n, teamIdx: t, human: h ? h.name : '', price: S.bid, seq: Date.now() };
     lastSeenEventSeq = S.lastEvent.seq;
-    triggerSoldCelebration(P[id].n, S.teams[t].n, h ? h.name : '', S.bid, t);
+    triggerSoldCelebration(pname, S.teams[t].n, h ? h.name : '', S.bid, t);
   }
   nextLot();
   save();
@@ -466,7 +514,8 @@ function close_() {
 // instant lot: AI decides for every team (host only in Friends mode)
 function quick() {
   if (S.mode === 'friends' && S.host !== user) return;
-  const p = P[S.cur];
+  const p = byId(S.cur);
+  if (!p) return close_();
   for (;;) {
     const a = next(), c = S.teams.map((_, i) => i).filter(i => i != S.bidder && a <= S.val[i] && can(i, p, a));
     if (!c.length) break;
@@ -478,7 +527,8 @@ function quick() {
 function tick() {
   if (!S || S.cur == null || S.paused || view != 'Auction') return;
   if (myJoinedTeamIdx !== null) return; // only host drives the clock & AI bids
-  const p = P[S.cur], a = next();
+  const p = byId(S.cur), a = next();
+  if (!p) return;
   // AI bids ONLY for non-human (AI-takeover) slots within the 5s window
   const c = S.teams.map((_, i) => i).filter(i => !isHuman(i) && i != S.bidder && a <= S.val[i] && can(i, p, a));
   if (c.length && R() < .65 && S.t < 5 - rnd(2)) return bid(c[rnd(c.length)]);
@@ -612,7 +662,8 @@ function renderChatPanel() {
 const V = {
   Auction() {
     if (S.cur == null) return `<div class="card"><h2>Auction complete</h2><button class="go" onclick="view='Season';render()">Go to tournament</button></div>`;
-    const p = P[S.cur];
+    const p = byId(S.cur);
+    if (!p) { S.cur = null; return `<div class="card"><h2>Auction complete</h2><button class="go" onclick="view='Season';render()">Go to tournament</button></div>`; }
     const isFriends = S.mode === 'friends';
     const isHost = !isFriends || S.host === user;
     const isGuest = isFriends && !isHost;
@@ -676,6 +727,7 @@ const V = {
             <button onclick="if(confirm('AI will finish every lot, including human bids. Continue?')){while(S.cur!=null)quick();render()}">Simulate rest</button>
             <button style="border-color:var(--red);color:#ffb3bc" onclick="if(confirm('End the auction now and proceed to tournament?')){S.cur=null;msg='Auction ended by Host';save();render()}">End Auction</button>
           ` : '<small class="mute">Host controls the auction timer &amp; game flow</small>'}
+          <button class="secondary" style="margin-top:6px" onclick="downloadBasketsPDF()">Download Baskets PDF</button>
         </div>
 
         <div class="card">
@@ -743,7 +795,7 @@ const V = {
         ${S.teams.map((t, i) => `
           <details class="card">
             <summary>${teamLogo(i)}${esc(t.n)} ${humanOf(i) ? `(${esc(humanOf(i).name)})` : '[AI]'}</summary>
-            ${table(['Player', 'Role', 'Price'], t.squad.map(x => [P[x.id].n + (xi(i).includes(P[x.id]) ? ' ★' : ''), P[x.id].role, cr(x.price)]))}
+            ${table(['Player', 'Role', 'Price'], t.squad.map(x => { const pl = byId(x.id); return pl ? [pl.n + (xi(i).includes(pl) ? ' ★' : ''), pl.role, cr(x.price)] : null; }).filter(Boolean))}
           </details>
         `).join('')}
       </div>
@@ -759,6 +811,7 @@ const V = {
           <option value="">All roles</option>
           <option>BAT</option><option>BOWL</option><option>AR</option><option>WK</option>
         </select>
+        <button class="secondary" onclick="downloadBasketsPDF()">Download Baskets PDF</button>
       </div>
       <div id="list"></div>
     `;
@@ -771,17 +824,17 @@ const V = {
         <h2>Analytics</h2>
         Sold ${s.length} · Unsold ${S.hist.length - s.length} · Total ${cr(s.reduce((a, h) => a + h.price, 0))}
         <h3>Top buys</h3>
-        ${top.map(h => P[h.id].n + ' ' + cr(h.price)).join('<br>')}
+        ${top.map(h => (byId(h.id)?.n || 'Player') + ' ' + cr(h.price)).join('<br>')}
       </div>
       <div class="card" style="margin-top:12px">
-        ${table(['Player', 'Result', 'Team', 'Price'], S.hist.map(h => [P[h.id].n, h.t < 0 ? '<span class="unsold">UNSOLD</span>' : '<span class="sold">SOLD</span>', h.t < 0 ? '' : teamLogo(h.t) + esc(S.teams[h.t].n), h.t < 0 ? '' : cr(h.price)]))}
+        ${table(['Player', 'Result', 'Team', 'Price'], S.hist.map(h => [byId(h.id)?.n || 'Player', h.t < 0 ? '<span class="unsold">UNSOLD</span>' : '<span class="sold">SOLD</span>', h.t < 0 ? '' : teamLogo(h.t) + esc(S.teams[h.t].n), h.t < 0 ? '' : cr(h.price)]))}
       </div>
     `;
   },
 
   Season() {
     const s = S.season;
-    const cap = (o, l) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([i, v]) => `${P[i].n}: ${v} ${l}`).join('<br>');
+    const cap = (o, l) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([i, v]) => `${byId(i)?.n || 'Player'}: ${v} ${l}`).join('<br>');
     return `
       <button class="go" onclick="season()">Simulate tournament</button>
       ${s ? `
@@ -814,25 +867,28 @@ function filter() {
   const shownIds = new Set();
 
   for (const bName of adminSequence) {
-    const ids = (adminBaskets[bName] || []).filter(id => P[id] && match(P[id]));
+    const ids = (adminBaskets[bName] || []).filter(id => byId(id) && match(byId(id)));
     if (!ids.length) continue;
     ids.forEach(id => shownIds.add(id));
     html += `
       <div class="card" style="margin-bottom:12px">
         <h3 style="color:var(--gold)">Basket ${esc(bName)} (${ids.length} players)</h3>
-        ${table(['Player', 'Role', 'Country', 'Base', 'Rating', 'Runs', 'Wkts', 'Status'], ids.map(id => rowOf(P[id])))}
+        ${table(['Player', 'Role', 'Country', 'Base', 'Rating', 'Runs', 'Wkts', 'Status'], ids.map(id => rowOf(byId(id))))}
       </div>
     `;
   }
 
-  const other = P.filter(p => !shownIds.has(p.id) && match(p));
-  if (other.length) {
-    html += `
-      <div class="card">
-        <h3>${adminSequence.length ? 'Other / Unassigned Players' : 'All Players'} (${other.length})</h3>
-        ${table(['Player', 'Role', 'Country', 'Base', 'Rating', 'Runs', 'Wkts', 'Status'], other.map(rowOf))}
-      </div>
-    `;
+  const hasBaskets = adminSequence.some(b => (adminBaskets[b] || []).length > 0);
+  if (!hasBaskets) {
+    const other = P.filter(p => !shownIds.has(p.id) && match(p));
+    if (other.length) {
+      html += `
+        <div class="card">
+          <h3>All Players (${other.length})</h3>
+          ${table(['Player', 'Role', 'Country', 'Base', 'Rating', 'Runs', 'Wkts', 'Status'], other.map(rowOf))}
+        </div>
+      `;
+    }
   }
 
   list.innerHTML = html || '<div class="card"><small>No matching players found.</small></div>';
@@ -1249,7 +1305,10 @@ async function initSession() {
       userProfile = meRes.user;
       const gameRes = await api('/api/game').catch(() => ({ state: null }));
       S = gameRes.state || null;
-      if (S && S.cur != null) S.paused = true;
+      if (S && S.cur != null) {
+        if (!byId(S.cur)) nextLot();
+        if (S.cur != null) S.paused = true;
+      }
       if (S && S.mode === 'friends' && S.roomCode) connectRoomChannel(S.roomCode);
     }
   } catch {}
