@@ -320,6 +320,150 @@ function downloadBasketsPDF() {
   showGameToast('Opened Baskets PDF print preview.', 'success');
 }
 
+async function toInlineDataUrl(url) {
+  if (!url) return '';
+  if (url.startsWith('data:')) return url;
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) return '';
+    const blob = await res.blob();
+    return await new Promise(resolve => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result || '');
+      fr.onerror = () => resolve('');
+      fr.readAsDataURL(blob);
+    });
+  } catch {
+    return '';
+  }
+}
+
+async function downloadSquadsPDF(targetTeamIdx = null) {
+  const win = window.open('', '_blank');
+  if (!win) return showGameToast('Please allow pop-ups in your browser to download the Squad PDF.', 'error');
+  win.document.open();
+  win.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Preparing A4 Squad PDF...</title></head><body style="font-family:Arial,sans-serif;padding:24px;text-align:center"><h2>Preparing A4 Squad PDF with player photos...</h2></body></html>');
+  win.document.close();
+
+  showGameToast('Preparing A4 squad PDF with player images...', 'info');
+  const indices = targetTeamIdx !== null ? [targetTeamIdx] : S.teams.map((_, i) => i);
+
+  // Pre-fetch & inline all team logos and player photos so every image appears in the PDF
+  const imgCache = {};
+  const urlsToFetch = new Set();
+  for (const ti of indices) {
+    const logoUrl = adminLogos && adminLogos[String(ti)];
+    if (logoUrl) urlsToFetch.add(logoUrl);
+    for (const item of S.teams[ti].squad) {
+      const pl = byId(item.id);
+      if (pl && pl.photo) urlsToFetch.add(pl.photo);
+    }
+  }
+  await Promise.all([...urlsToFetch].map(async u => { imgCache[u] = await toInlineDataUrl(u); }));
+
+  const teamHtml = indices.map(ti => {
+    const t = S.teams[ti];
+    const h = humanOf(ti);
+    const ctrl = h ? `${h.name} (Human)` : 'AI Controlled';
+    const bestXi = xi(ti);
+    const logoSrc = (adminLogos && adminLogos[String(ti)]) ? imgCache[adminLogos[String(ti)]] : '';
+    const mono = esc(t.n.split(' ').map(w => w[0]).join('').slice(0, 3));
+    const logoHtml = logoSrc
+      ? `<img class="tlogo" src="${logoSrc}" alt="${esc(t.n)}">`
+      : `<div class="tlogo-init">${mono}</div>`;
+
+    // Sort squad by buying price (highest to lowest)
+    const sortedSquad = [...t.squad].sort((a, b) => b.price - a.price);
+
+    const rows = sortedSquad.map((x, idx) => {
+      const pl = byId(x.id);
+      if (!pl) return '';
+      const pSrc = pl.photo ? imgCache[pl.photo] : '';
+      const init = esc(pl.n.split(' ').map(w => w[0]).join('').slice(0, 2));
+      const pImg = pSrc
+        ? `<img class="pimg" src="${pSrc}" alt="${esc(pl.n)}">`
+        : `<div class="pinit">${init}</div>`;
+      const isXi = bestXi.includes(pl) ? ' ★' : '';
+      return `
+        <tr>
+          <td>${idx + 1}</td>
+          <td>${pImg}</td>
+          <td><strong>${esc(pl.n)}${isXi}</strong></td>
+          <td>${esc(pl.role)}</td>
+          <td>${esc(pl.c)}</td>
+          <td>${pl.r}</td>
+          <td>${pl.m}M · ${pl.runs}R · ${pl.wk}W · SR ${pl.sr}</td>
+          <td><strong>${cr(x.price)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <section class="a4-page">
+        <div class="center-header">
+          <div class="brand-title">IPL AUCTION GAME</div>
+          ${logoHtml}
+          <h2 class="team-title">${esc(t.n)}</h2>
+          <div class="team-sub">${esc(ctrl)}</div>
+          <div class="meta-bar">
+            <span>Squad: <strong>${t.squad.length}/25</strong></span>
+            <span>Overseas: <strong>${squad(ti).filter(os).length}/8</strong></span>
+            <span>Spent: <strong>${cr(spent(ti))}</strong></span>
+            <span>Purse Left: <strong>${cr(left(ti))}</strong></span>
+          </div>
+        </div>
+        ${sortedSquad.length ? `
+          <table>
+            <tr><th>#</th><th>Photo</th><th>Player (★ XI)</th><th>Role</th><th>Country</th><th>Rating</th><th>Stats</th><th>Buying Price</th></tr>
+            ${rows}
+          </table>
+        ` : '<p style="text-align:center;color:#555;margin-top:24px">No players bought in this squad yet.</p>'}
+      </section>
+    `;
+  }).join('');
+
+  const title = targetTeamIdx !== null ? `${S.teams[targetTeamIdx].n} — Squad (A4)` : 'IPL Auction Game — All Team Squads (A4)';
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+  <style>
+    @page{size:A4 portrait;margin:10mm}
+    *{box-sizing:border-box}
+    body{font-family:Arial,sans-serif;color:#111;margin:0;padding:12px;background:#eef2f8;font-size:12px}
+    .toolbar{max-width:210mm;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center}
+    .a4-page{width:210mm;min-height:277mm;margin:0 auto 16px;padding:12mm;background:#fff;border:1px solid #d5dce8;box-shadow:0 4px 16px rgba(0,0,0,0.08);page-break-after:always}
+    .a4-page:last-child{page-break-after:auto}
+    .center-header{text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px;border-bottom:2.5px solid #ffc531;padding-bottom:10px;margin-bottom:12px}
+    .brand-title{font-size:22px;font-weight:800;letter-spacing:1.5px;color:#0b183e}
+    .tlogo{width:72px;height:72px;border-radius:50%;object-fit:cover;border:3px solid #ffc531}
+    .tlogo-init{width:72px;height:72px;border-radius:50%;background:#0b183e;color:#ffc531;border:3px solid #ffc531;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px}
+    .team-title{margin:2px 0 0;font-size:20px;color:#0b183e}
+    .team-sub{font-size:12px;color:#4a5a7a;font-weight:600}
+    .meta-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:14px;font-size:12px;margin-top:4px;background:#f4f6fb;padding:6px 14px;border-radius:999px;border:1px solid #d9e1f2}
+    .pimg{width:34px;height:34px;border-radius:50%;object-fit:cover;border:1.5px solid #ffc531;display:block}
+    .pinit{width:34px;height:34px;border-radius:50%;background:#1d3a86;color:#ffc531;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px}
+    table{width:100%;border-collapse:collapse}
+    th,td{border:1px solid #cfd8ea;padding:5px 6px;text-align:left;vertical-align:middle}
+    th{background:#0b183e;color:#ffc531;font-size:11px}
+    tr:nth-child(even) td{background:#f9fbff}
+    @media print{
+      body{background:#fff;padding:0}
+      .toolbar{display:none}
+      .a4-page{width:auto;min-height:auto;margin:0;padding:0;border:0;box-shadow:none}
+    }
+  </style></head><body>
+  <div class="toolbar">
+    <span>Generated on ${new Date().toLocaleString()}</span>
+    <button onclick="window.print()" style="padding:8px 16px;background:#0b183e;color:#ffc531;border:0;border-radius:6px;font-weight:700;cursor:pointer">Save / Print A4 PDF</button>
+  </div>
+  ${teamHtml}
+  <script>window.onload=()=>{setTimeout(()=>window.print(),300);}<\/script>
+  </body></html>`;
+
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+  showGameToast('A4 Squad PDF ready with embedded player photos!', 'success');
+}
+
 function newGame(mine, name) {
   const prof = getUserProfile(user);
   const names = [...FR];
@@ -689,11 +833,31 @@ function renderChatPanel() {
   `;
 }
 
+function renderAuctionCompleteCard() {
+  return `
+    <div class="card">
+      <h2>Auction complete</h2>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 16px">
+        <button class="go" onclick="view='Season';render()">Go to tournament</button>
+        <button class="secondary" onclick="downloadSquadsPDF()">Download All Squads PDF (With Photos)</button>
+      </div>
+      <h3>Download Team-Wise Squad (with Player Photos &amp; Details)</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+        ${S.teams.map((t, i) => `
+          <button class="secondary" onclick="downloadSquadsPDF(${i})">
+            ${teamLogo(i)}${esc(t.n)} (${t.squad.length})
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
 const V = {
   Auction() {
-    if (S.cur == null) return `<div class="card"><h2>Auction complete</h2><button class="go" onclick="view='Season';render()">Go to tournament</button></div>`;
+    if (S.cur == null) return renderAuctionCompleteCard();
     const p = byId(S.cur);
-    if (!p) { S.cur = null; return `<div class="card"><h2>Auction complete</h2><button class="go" onclick="view='Season';render()">Go to tournament</button></div>`; }
+    if (!p) { S.cur = null; return renderAuctionCompleteCard(); }
     const isFriends = S.mode === 'friends';
     const isHost = !isFriends || S.host === user;
     const isGuest = isFriends && !isHost;
@@ -804,7 +968,10 @@ const V = {
     const rank = S.teams.map((_, i) => i).sort((a, b) => rating(b) - rating(a));
     return `
       <div class="card">
-        <h2>Leaderboard and comparison</h2>
+        <div class="topbar" style="margin-bottom:8px">
+          <h2 style="margin:0">Leaderboard and comparison</h2>
+          <button class="secondary" onclick="downloadSquadsPDF()">Download All Squads PDF (With Photos)</button>
+        </div>
         ${table(
           ['Team', 'Controller', 'Strength', 'Players', 'Overseas', 'Bat', 'Bowl', 'AR', 'WK', 'Spent', 'Left'],
           rank.map(i => {
@@ -827,6 +994,9 @@ const V = {
         ${S.teams.map((t, i) => `
           <details class="card">
             <summary>${teamLogo(i)}${esc(t.n)} ${humanOf(i) ? `(${esc(humanOf(i).name)})` : '[AI]'}</summary>
+            <div style="margin:8px 0">
+              <button class="secondary" onclick="downloadSquadsPDF(${i})">Download ${esc(t.n)} Squad PDF (With Photos)</button>
+            </div>
             ${table(['Player', 'Role', 'Price'], t.squad.map(x => { const pl = byId(x.id); return pl ? [pl.n + (xi(i).includes(pl) ? ' ★' : ''), pl.role, cr(x.price)] : null; }).filter(Boolean))}
           </details>
         `).join('')}
