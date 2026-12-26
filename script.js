@@ -1,4 +1,4 @@
-const PURSE = 12000, MAX = 25, MIN = 18, OS = 8, FLOOR = 30; // amounts in lakh
+const PURSE = 12000, MAX = 25, MIN = 15, OS = 8, FLOOR = 30; // amounts in lakh
 const FR = [
   'Chennai Super Kings',
   'Delhi Capitals',
@@ -47,8 +47,53 @@ let adminBaskets = {};
 let adminSequence = [];
 let adminLogos = {};
 let adminPolicy = 'Your Name, Email ID, User ID, Age, and auction progress are stored securely in the database to run your IPL Auction profile.';
-let hostTeamIdx = 0;
+let hostTeamIdx = -1; // -1 = choose later in lobby
+let hostAiEnabled = true;
+let hostDate = '';
+let hostHour = '12';
+let hostMin = '00';
+let hostAmPm = 'PM';
 let soldCelebration = null;
+
+function initDefaultSchedule() {
+  if (hostDate) return;
+  const d = new Date(Date.now() + 60 * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  hostDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const h24 = d.getHours();
+  hostAmPm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  hostHour = String(h12);
+  hostMin = pad(d.getMinutes());
+}
+
+function getScheduledTimestamp() {
+  initDefaultSchedule();
+  const [y, m, day] = (hostDate || '').split('-').map(Number);
+  if (!y || !m || !day) return Date.now();
+  let h24 = Number(hostHour) % 12;
+  if (hostAmPm === 'PM') h24 += 12;
+  return new Date(y, m - 1, day, h24, Number(hostMin) || 0, 0, 0).getTime();
+}
+
+function formatCountdown(ms) {
+  if (ms <= 0) return '00m 00s — Ready!';
+  const s = Math.ceil(ms / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return (d > 0 ? `${d}d ` : '') + (h > 0 || d > 0 ? `${pad(h)}h ` : '') + `${pad(m)}m ${pad(sec)}s`;
+}
+
+function activeTeamIndices() {
+  if (!S) return [];
+  if (S.mode === 'friends' && S.aiEnabled === false) {
+    return (S.humans || []).map(h => h.teamIdx);
+  }
+  return S.teams.map((_, i) => i);
+}
 let soldTimer = null;
 let audioCtx = null;
 let gameToastMsg = '';
@@ -161,11 +206,30 @@ const byId = id => P.find(x => x.id == id);
 const squad = t => S.teams[t].squad.map(x => byId(x.id)).filter(Boolean);
 const os = p => String(p?.c || '').trim().toLowerCase() !== 'india';
 const spent = t => S.teams[t].squad.reduce((a, x) => a + x.price, 0);
-const left = t => PURSE - spent(t);
+const left = t => PURSE + (S?.extraPurse || 0) - spent(t);
 const can = (t, p, pr) => {
   const q = squad(t);
-  return q.length < MAX && !(os(p) && q.filter(os).length >= OS) && pr <= left(t) - Math.max(0, MIN - q.length - 1) * FLOOR;
+  return q.length < MAX && !(os(p) && q.filter(os).length >= OS) && pr <= left(t);
 };
+
+function renderBidControl(t, p, compact = false) {
+  const q = squad(t);
+  const nxt = next();
+  const rem = left(t);
+  if (q.length >= MAX) {
+    return `<span class="unsold" style="font-size:12px;font-weight:700">Squad Full (25/25)</span>`;
+  }
+  if (os(p) && q.filter(os).length >= OS) {
+    return `<span class="unsold" style="font-size:12px;font-weight:700">Overseas Limit (8/8)</span>`;
+  }
+  if (nxt > rem) {
+    return compact
+      ? `<span class="unsold" style="font-size:11px;font-weight:700">Extra Money Required</span>`
+      : `<div class="unsold" style="font-size:13px;font-weight:700;padding:6px 8px;border:1px solid var(--red);border-radius:6px;background:rgba(255,84,104,0.12)">Extra Money Required (Need ${cr(nxt)} · Purse ${cr(rem)})</div>`;
+  }
+  const isLead = S.bidder == t;
+  return `<button class="go" onclick="bid(${t})" ${isLead ? 'disabled' : ''}>${isLead ? (compact ? 'Leading' : 'Highest Bidder') : `Bid ${cr(nxt)}`}</button>`;
+}
 const next = () => S.bidder < 0 ? (byId(S.cur)?.base || FLOOR) : S.bid + inc(S.bid);
 const isHuman = t => S && Array.isArray(S.humans) ? S.humans.some(h => h.teamIdx === t) : t === S?.mine;
 const humanOf = t => S && Array.isArray(S.humans) ? S.humans.find(h => h.teamIdx === t) : null;
@@ -346,7 +410,7 @@ async function downloadSquadsPDF(targetTeamIdx = null) {
   win.document.close();
 
   showGameToast('Preparing A4 squad PDF with player images...', 'info');
-  const indices = targetTeamIdx !== null ? [targetTeamIdx] : S.teams.map((_, i) => i);
+  const indices = targetTeamIdx !== null ? [targetTeamIdx] : activeTeamIndices();
 
   // Pre-fetch & inline all team logos and player photos so every image appears in the PDF
   const imgCache = {};
@@ -491,19 +555,25 @@ function newGame(mine, name) {
 
 function startFriendsGame() {
   const prof = getUserProfile(user);
+  const scheduledAt = getScheduledTimestamp();
   const code = 'IPL-' + (1000 + rnd(9000));
   myRoomCode = code;
-  myJoinedTeamIdx = null;
+  myJoinedTeamIdx = hostTeamIdx >= 0 ? hostTeamIdx : null;
   connectRoomChannel(code);
   const { order, basketMap } = buildOrder();
+  const humans = hostTeamIdx >= 0
+    ? [{ teamIdx: hostTeamIdx, name: prof?.name || user, userId: user }]
+    : [];
   S = {
     mode: 'friends',
     phase: 'lobby',
+    aiEnabled: hostAiEnabled,
+    scheduledAt: isNaN(scheduledAt) ? Date.now() : scheduledAt,
     maxHumans: fSlots,
     roomCode: code,
     host: user,
-    mine: hostTeamIdx,
-    humans: [{ teamIdx: hostTeamIdx, name: prof?.name || user, userId: user }],
+    mine: hostTeamIdx >= 0 ? hostTeamIdx : -1,
+    humans,
     chat: [],
     teams: FR.map(n => ({ n, squad: [] })),
     q: order,
@@ -514,18 +584,18 @@ function startFriendsGame() {
     cur: null,
     season: null
   };
-  msg = `Friends Room ${code} created! Share code with friends to join (${1}/${fSlots} joined).`;
+  msg = `Friends Room ${code} created! Share link/code with friends to join.`;
   nextLot();
   save();
   render();
 }
 
-async function joinFriendsRoom() {
-  const code = joinCodeInput.trim().toUpperCase();
+async function joinFriendsRoom(pickedTeamIdx = null) {
+  const code = (joinCodeInput || S?.roomCode || '').trim().toUpperCase();
   if (!code) return showGameToast('Please enter a Room Code.', 'error');
   const selEl = document.getElementById('joinTeamSel');
-  if (!selEl) return showGameToast('No available franchise selected.', 'error');
-  const teamIdx = +selEl.value;
+  const teamIdx = pickedTeamIdx !== null ? pickedTeamIdx : (selEl ? +selEl.value : null);
+  if (teamIdx === null || isNaN(teamIdx)) return showGameToast('Please select an available franchise.', 'error');
   try {
     const res = await api('/api/room/join', {
       method: 'POST',
@@ -535,10 +605,13 @@ async function joinFriendsRoom() {
     msg = res.msg || '';
     myRoomCode = code;
     myJoinedTeamIdx = res.teamIdx;
+    lastSeenEventSeq = S.lastEvent?.seq || 0;
     connectRoomChannel(code);
+    showGameToast(`Joined as ${FR[res.teamIdx]}!`, 'success');
     render();
   } catch (e) {
     showGameToast(e.message || 'Could not join room.', 'error');
+    if (code) lookupRoom(true);
   }
 }
 
@@ -690,6 +763,9 @@ function quick() {
   if (S.mode === 'friends' && S.host !== user) return;
   const p = byId(S.cur);
   if (!p) return close_();
+  if (S.mode === 'friends' && S.aiEnabled === false) {
+    return close_();
+  }
   for (;;) {
     const a = next(), c = S.teams.map((_, i) => i).filter(i => i != S.bidder && a <= S.val[i] && can(i, p, a));
     if (!c.length) break;
@@ -699,13 +775,27 @@ function quick() {
 }
 
 function tick() {
+  if (S && S.mode === 'friends' && S.phase === 'lobby') {
+    const el = document.getElementById('lobbyCountdown');
+    if (el && S.scheduledAt) {
+      const rem = S.scheduledAt - Date.now();
+      el.textContent = formatCountdown(rem);
+      if (rem <= 0 && el.dataset.done !== '1') {
+        el.dataset.done = '1';
+        render();
+      }
+    }
+    return;
+  }
   if (!S || S.cur == null || S.paused || view != 'Auction') return;
-  if (myJoinedTeamIdx !== null) return; // only host drives the clock & AI bids
+  if (S.mode === 'friends' && S.host !== user) return; // only host drives the clock & AI bids
   const p = byId(S.cur), a = next();
   if (!p) return;
-  // AI bids ONLY for non-human (AI-takeover) slots within the 5s window
-  const c = S.teams.map((_, i) => i).filter(i => !isHuman(i) && i != S.bidder && a <= S.val[i] && can(i, p, a));
-  if (c.length && R() < .65 && S.t < 5 - rnd(2)) return bid(c[rnd(c.length)]);
+  // AI bids ONLY when AI is enabled and for non-human slots within the 5s window
+  if (S.aiEnabled !== false) {
+    const c = S.teams.map((_, i) => i).filter(i => !isHuman(i) && i != S.bidder && a <= S.val[i] && can(i, p, a));
+    if (c.length && R() < .65 && S.t < 5 - rnd(2)) return bid(c[rnd(c.length)]);
+  }
   --S.t;
   if (S.t > 0 && S.t <= 2) playWarningBeep();
   if (S.t <= 0) close_();
@@ -815,15 +905,16 @@ async function logoutUser() {
   render();
 }
 
-const table = (h, rows) => `<table><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</table>`;
+const table = (h, rows) => `<div class="table-wrap"><table><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</table></div>`;
 
 function renderChatPanel() {
   const msgs = (S && S.chat) || [];
+  const newestFirst = [...msgs].reverse();
   return `
     <div class="card" style="margin-top:12px">
       <h3>Room Chat (Real-Time)</h3>
       <div class="chat-box" id="chatBox">
-        ${msgs.length ? msgs.map(m => `<div class="chat-msg"><strong>${esc(m.name)}:</strong> ${esc(m.text)}</div>`).join('') : '<small class="mute">No messages yet. Say hi to your friends!</small>'}
+        ${newestFirst.length ? newestFirst.map(m => `<div class="chat-msg"><strong>${esc(m.name)}:</strong> ${esc(m.text)}</div>`).join('') : '<small class="mute">No messages yet. Say hi to your friends!</small>'}
       </div>
       <div style="display:flex;gap:8px">
         <input id="chatInput" placeholder="Type a message..." style="flex:1" onkeydown="if(event.key==='Enter')sendRoomChat()">
@@ -831,6 +922,27 @@ function renderChatPanel() {
       </div>
     </div>
   `;
+}
+
+function extendPurseOnce() {
+  if (!S || S.purseExtended) return;
+  if (S.mode === 'friends' && S.host !== user) return;
+  const inp = document.getElementById('extPurseInput');
+  const amt = Number(inp ? inp.value : 0);
+  if (!amt || isNaN(amt) || amt <= 0) {
+    return showGameToast('Enter a valid extra purse amount in Lakhs (e.g. 500).', 'error');
+  }
+  askGameConfirm(
+    `Add ${cr(amt)} (${amt} Lakhs) to ALL teams' purse? This can only be done once.`,
+    () => {
+      S.extraPurse = (S.extraPurse || 0) + amt;
+      S.purseExtended = true;
+      msg = `Host extended purse by ${cr(amt)} for all teams!`;
+      save();
+      showGameToast(`Added ${cr(amt)} to all teams' purse!`, 'success');
+    },
+    'Extend Purse'
+  );
 }
 
 function renderAuctionCompleteCard() {
@@ -843,11 +955,11 @@ function renderAuctionCompleteCard() {
       </div>
       <h3>Download Team-Wise Squad (with Player Photos &amp; Details)</h3>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-        ${S.teams.map((t, i) => `
+        ${activeTeamIndices().map(i => { const t = S.teams[i]; return `
           <button class="secondary" onclick="downloadSquadsPDF(${i})">
             ${teamLogo(i)}${esc(t.n)} (${t.squad.length})
           </button>
-        `).join('')}
+        `; }).join('')}
       </div>
     </div>
   `;
@@ -885,13 +997,10 @@ const V = {
             ${(() => {
               const bidTeam = isFriends ? (mySlot ? mySlot.teamIdx : -1) : S.mine;
               if (bidTeam < 0) return '';
-              const dis = S.bidder == bidTeam || !can(bidTeam, p, next());
               return `
                 <div class="mobile-bid-inline">
                   <small style="color:var(--gold);font-weight:700">${cr(S.bid || p.base)}</small>
-                  <button class="go" onclick="bid(${bidTeam})" ${dis ? 'disabled' : ''}>
-                    ${S.bidder == bidTeam ? 'Leading' : `Bid ${cr(next())}`}
-                  </button>
+                  ${renderBidControl(bidTeam, p, true)}
                 </div>
               `;
             })()}
@@ -910,11 +1019,7 @@ const V = {
           <h3>${S.bidder < 0 ? 'Awaiting opening bid' : esc(S.teams[S.bidder].n) + (humanOf(S.bidder) ? ` (${esc(humanOf(S.bidder).name)})` : ' [AI]')}</h3>
           <h2 style="${!S.paused && S.t <= 2 ? 'color:var(--red)' : ''}">${S.paused ? 'Paused (5s)' : S.t + 's' + (S.t <= 2 ? ' ⚠' : '')}</h2>
 
-          ${!isFriends ? `
-            <button class="go" onclick="bid(S.mine)" ${S.bidder == S.mine || !can(S.mine, p, next()) ? 'disabled' : ''}>
-              ${(os(p) && squad(S.mine).filter(os).length >= OS) ? 'Overseas Limit (8/8)' : `Bid ${cr(next())}`}
-            </button>
-          ` : ''}
+          ${!isFriends ? renderBidControl(S.mine, p, false) : ''}
 
           ${!isGuest ? `
             <button onclick="S.paused=!S.paused;save();render()">${S.paused ? 'Start clock' : 'Pause'}</button>
@@ -922,6 +1027,12 @@ const V = {
             <button onclick="askGameConfirm('Mark this player UNSOLD and skip to the next lot?',()=>{S.bidder=-1;close_();render()},'Skip Lot')">Skip Lot</button>
             <button onclick="askGameConfirm('AI will finish every remaining lot, including human bids. Continue?',()=>{while(S.cur!=null)quick();render()},'Simulate Rest')">Simulate rest</button>
             <button style="border-color:var(--red);color:#ffb3bc" onclick="askGameConfirm('End the auction now and proceed to the tournament?',()=>{S.cur=null;msg='Auction ended by Host';save();render()},'End Auction',true)">End Auction</button>
+            ${!S.purseExtended ? `
+              <div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap">
+                <input id="extPurseInput" type="number" min="10" placeholder="Extra Lakhs (e.g. 500)" style="width:165px">
+                <button class="secondary" onclick="extendPurseOnce()">+ Extend Purse</button>
+              </div>
+            ` : `<div style="margin-top:6px"><span class="badge badge-gold">Purse Extended: +${cr(S.extraPurse || 0)}</span></div>`}
           ` : '<small class="mute">Host controls the auction timer &amp; game flow</small>'}
           <button class="secondary" style="margin-top:6px" onclick="downloadBasketsPDF()">Download Baskets PDF</button>
         </div>
@@ -934,7 +1045,6 @@ const V = {
             <h3>Your Franchise Bid Control</h3>
             ${activeHumans.map(h => {
               const t = h.teamIdx;
-              const disabled = S.bidder == t || !can(t, p, next());
               return `
                 <div class="human-bid-card ${S.bidder == t ? 'leading' : ''}" style="margin-bottom:10px">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
@@ -942,9 +1052,7 @@ const V = {
                     <span class="badge badge-human">${teamLogo(t)}${esc(S.teams[t].n)}</span>
                   </div>
                   <small>Purse: ${cr(left(t))} · Squad: ${squad(t).length}/25 · OS: ${squad(t).filter(os).length}/8</small>
-                  <button class="go" onclick="bid(${t})" ${disabled ? 'disabled' : ''}>
-                    ${S.bidder == t ? 'Highest Bidder' : (os(p) && squad(t).filter(os).length >= OS) ? 'Overseas Limit (8/8)' : `Bid ${cr(next())}`}
-                  </button>
+                  ${renderBidControl(t, p, false)}
                 </div>
               `;
             }).join('') || '<small class="mute">Spectator mode</small>'}
@@ -965,7 +1073,8 @@ const V = {
   },
 
   Teams() {
-    const rank = S.teams.map((_, i) => i).sort((a, b) => rating(b) - rating(a));
+    const active = activeTeamIndices();
+    const rank = [...active].sort((a, b) => rating(b) - rating(a));
     return `
       <div class="card">
         <div class="topbar" style="margin-bottom:8px">
@@ -982,7 +1091,7 @@ const V = {
               teamLogo(i) + esc(S.teams[i].n),
               ctrl,
               rating(i),
-              q.length + (q.length < MIN ? ' (min 18)' : ''),
+              q.length + (q.length < MIN ? ` (min ${MIN})` : ''),
               q.filter(os).length,
               n('BAT'), n('BOWL'), n('AR'), n('WK'),
               cr(spent(i)), cr(left(i))
@@ -991,7 +1100,7 @@ const V = {
         )}
       </div>
       <div class="grid" style="margin-top:12px">
-        ${S.teams.map((t, i) => `
+        ${active.map(i => { const t = S.teams[i]; return `
           <details class="card">
             <summary>${teamLogo(i)}${esc(t.n)} ${humanOf(i) ? `(${esc(humanOf(i).name)})` : '[AI]'}</summary>
             <div style="margin:8px 0">
@@ -999,7 +1108,7 @@ const V = {
             </div>
             ${table(['Player', 'Role', 'Price'], t.squad.map(x => { const pl = byId(x.id); return pl ? [pl.n + (xi(i).includes(pl) ? ' ★' : ''), pl.role, cr(x.price)] : null; }).filter(Boolean))}
           </details>
-        `).join('')}
+        `; }).join('')}
       </div>
       <small>★ best XI (max 4 overseas)</small>
     `;
@@ -1334,28 +1443,61 @@ function renderDashboard() {
 
   if (dashMode === 'friends-setup') {
     const prof = getUserProfile(user);
+    initDefaultSchedule();
     return `
       ${topBar}
       <div class="card">
         <h2>Play with Friends — Create Room</h2>
-        <p class="mute">Step 1: Choose how many human slots and pick <strong>your own franchise</strong>. Share the Room Code so friends can join and pick from the remaining available franchises. Unfilled/remaining teams are taken over by AI.</p>
+        <p class="mute">Set the scheduled Auction Date &amp; Time (12-hour AM/PM), choose whether AI participates, and optionally pick your team now or later in the lobby.</p>
 
-        <div class="field" style="max-width:340px;margin-top:12px">
-          <label for="slotCount">Total Human Slots: <strong style="color:var(--gold)">${fSlots}</strong> (AI Takeover: <strong>${10 - fSlots}</strong>)</label>
-          <select id="slotCount" onchange="fSlots=+this.value;render()">
-            ${[2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${fSlots === n ? 'selected' : ''}>${n} Human Slots (${10 - n} AI)</option>`).join('')}
-          </select>
-        </div>
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin-top:12px">
+          <div class="field">
+            <label for="hostDate">Auction Date</label>
+            <input id="hostDate" type="date" value="${esc(hostDate)}" oninput="hostDate=this.value">
+          </div>
 
-        <div class="field" style="max-width:340px">
-          <label for="hostTeamSel">Your Franchise (${esc(prof?.name || user)} — Host)</label>
-          <select id="hostTeamSel" onchange="hostTeamIdx=+this.value;render()">
-            ${FR.map((fn, ti) => `<option value="${ti}" ${hostTeamIdx === ti ? 'selected' : ''}>${fn}</option>`).join('')}
-          </select>
+          <div class="field">
+            <label>Auction Time (12-Hour AM / PM)</label>
+            <div style="display:flex;gap:6px">
+              <select id="hostHour" aria-label="Hour" onchange="hostHour=this.value" style="flex:1">
+                ${Array.from({ length: 12 }, (_, i) => String(i + 1)).map(h => `<option value="${h}" ${hostHour === h ? 'selected' : ''}>${h}</option>`).join('')}
+              </select>
+              <select id="hostMin" aria-label="Minute" onchange="hostMin=this.value" style="flex:1">
+                ${Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map(m => `<option value="${m}" ${hostMin === m ? 'selected' : ''}>${m}</option>`).join('')}
+              </select>
+              <select id="hostAmPm" aria-label="AM or PM" onchange="hostAmPm=this.value" style="flex:1">
+                <option value="AM" ${hostAmPm === 'AM' ? 'selected' : ''}>AM</option>
+                <option value="PM" ${hostAmPm === 'PM' ? 'selected' : ''}>PM</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="aiModeSel">AI Mode</label>
+            <select id="aiModeSel" onchange="hostAiEnabled=this.value==='1';render()">
+              <option value="1" ${hostAiEnabled ? 'selected' : ''}>AI Enabled (Humans + AI Teams)</option>
+              <option value="0" ${!hostAiEnabled ? 'selected' : ''}>Only Human (No AI — Only Joined Teams Play)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="slotCount">Max Human Slots: <strong style="color:var(--gold)">${fSlots}</strong></label>
+            <select id="slotCount" onchange="fSlots=+this.value;render()">
+              ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${fSlots === n ? 'selected' : ''}>${n} Human Slot${n > 1 ? 's' : ''}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="hostTeamSel">Your Franchise (${esc(prof?.name || user)} — Optional)</label>
+            <select id="hostTeamSel" onchange="hostTeamIdx=+this.value;render()">
+              <option value="-1" ${hostTeamIdx === -1 ? 'selected' : ''}>Select later in Lobby</option>
+              ${FR.map((fn, ti) => `<option value="${ti}" ${hostTeamIdx === ti ? 'selected' : ''}>${fn}</option>`).join('')}
+            </select>
+          </div>
         </div>
 
         <div style="margin-top:16px">
-          <button class="go" onclick="startFriendsGame()">Create Room &amp; Get Code</button>
+          <button class="go" onclick="startFriendsGame()">Create Room &amp; Get Link / Code</button>
         </div>
       </div>
     `;
@@ -1364,16 +1506,15 @@ function renderDashboard() {
   // dashMode === 'friends-join'
   const previewRoom = previewRoomData;
   const takenSet = new Set((previewRoom?.S?.humans || []).map(h => h.teamIdx));
-  const availableTeams = FR.map((n, i) => ({ n, i })).filter(x => !takenSet.has(x.i));
   const alreadyJoined = (previewRoom?.S?.humans || []).find(h => h.userId === user);
   const isFull = previewRoom?.S && previewRoom.S.humans.length >= (previewRoom.S.maxHumans || 10);
 
   return `
     ${topBar}
-    <div class="card" style="max-width:500px">
+    <div class="card" style="max-width:780px">
       <h2>Join Friends Room</h2>
-      <p class="mute">Enter the temporary Room Code from your host and choose 1 available franchise.</p>
-      <div class="field">
+      <p class="mute">Enter the Room Code (or open the Room Link) and choose your team from the available franchises.</p>
+      <div class="field" style="max-width:420px">
         <label for="rcInput">Room Code</label>
         <div style="display:flex;gap:8px">
           <input id="rcInput" placeholder="e.g. IPL-4829" value="${esc(joinCodeInput)}" oninput="joinCodeInput=this.value">
@@ -1382,21 +1523,58 @@ function renderDashboard() {
       </div>
       ${previewRoom && previewRoom.S ? (
         alreadyJoined ? `
-          <p style="color:var(--green)">You already joined as <strong>${esc(FR[alreadyJoined.teamIdx])}</strong>.</p>
-          <button class="go" onclick="S=previewRoomData.S;msg=previewRoomData.msg||'';myRoomCode=S.roomCode;myJoinedTeamIdx=${alreadyJoined.teamIdx};connectRoomChannel(S.roomCode);render()">Re-enter Room</button>
+          <div style="display:flex;align-items:center;gap:10px;margin:10px 0">
+            ${teamLogo(alreadyJoined.teamIdx)}
+            <span style="color:var(--green)">Welcome back! Your team: <strong>${esc(FR[alreadyJoined.teamIdx])}</strong></span>
+          </div>
+          <button class="go" onclick="S=previewRoomData.S;msg=previewRoomData.msg||'';myRoomCode=S.roomCode;myJoinedTeamIdx=${alreadyJoined.teamIdx};lastSeenEventSeq=S.lastEvent?.seq||0;connectRoomChannel(S.roomCode);render()">Re-enter Room</button>
         ` : isFull ? `
           <div class="error-msg">This Friends Room is already full (${previewRoom.S.humans.length}/${previewRoom.S.maxHumans} joined).</div>
         ` : `
-          <div class="field">
-            <label for="joinTeamSel">Choose 1 Available Franchise (${availableTeams.length} available)</label>
-            <select id="joinTeamSel">
-              ${availableTeams.map(t => `<option value="${t.i}">${esc(t.n)}</option>`).join('')}
-            </select>
-          </div>
-          <button class="go" onclick="joinFriendsRoom()">Join Room</button>
+          <h3 style="color:var(--gold);margin-top:12px">Choose 1 Available Team (${10 - takenSet.size} available)</h3>
+          ${renderTeamPickerGrid(takenSet, 'joinFriendsRoom')}
         `
       ) : `<small class="mute">${joinCodeInput.trim() ? 'Click Find Room to check this Room Code.' : 'Enter a valid room code to see available franchises.'}</small>`}
     </div>
+  `;
+}
+
+function renderTeamPickerGrid(takenSet, fnName) {
+  return `
+    <div class="team-pick-grid">
+      ${FR.map((name, i) => {
+        if (takenSet.has(i)) return ''; // Claimed teams are hidden from other users
+        const url = adminLogos && adminLogos[String(i)];
+        const mono = name.split(' ').map(w => w[0]).join('').slice(0, 3);
+        const logo = url
+          ? `<img class="team-pick-logo" src="${esc(url)}" alt="${esc(name)}">`
+          : `<div class="team-pick-logo">${esc(mono)}</div>`;
+        return `
+          <button class="team-pick-btn" onclick="${fnName}(${i})">
+            ${logo}
+            <span>${esc(name)}</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderOverlays() {
+  return `
+    ${gameToastMsg ? `<div class="game-toast ${gameToastType}">${esc(gameToastMsg)}</div>` : ''}
+    ${pendingGameConfirm ? `
+      <div class="modal-backdrop">
+        <div class="modal-box">
+          <h3 style="font-size:26px;color:var(--gold);margin-top:0">Confirm Action</h3>
+          <p style="margin:8px 0 18px">${esc(pendingGameConfirm.message)}</p>
+          <div style="display:flex;gap:10px;justify-content:flex-end">
+            <button onclick="resolveGameConfirm(false)">Cancel</button>
+            <button class="${pendingGameConfirm.danger ? '' : 'go'}" style="${pendingGameConfirm.danger ? 'border-color:var(--red);color:#ffb3bc;background:rgba(255,84,104,0.18)' : ''}" onclick="resolveGameConfirm(true)">${esc(pendingGameConfirm.confirmLabel)}</button>
+          </div>
+        </div>
+      </div>
+    ` : ''}
   `;
 }
 
@@ -1412,6 +1590,11 @@ function render() {
   if (S.mode === 'friends' && S.phase === 'lobby') {
     const isHost = S.host === user;
     const maxH = S.maxHumans || 10;
+    const mySlot = S.humans.find(h => h.userId === user);
+    const takenSet = new Set(S.humans.map(h => h.teamIdx));
+    const remMs = S.scheduledAt ? Math.max(0, S.scheduledAt - Date.now()) : 0;
+    const shareUrl = `${location.origin}/?room=${encodeURIComponent(S.roomCode)}`;
+
     app.innerHTML = `
       <div class="topbar">
         <h1 style="margin:0;font-size:34px;color:var(--gold)">Friends Room Lobby · ${esc(S.roomCode)}</h1>
@@ -1421,21 +1604,49 @@ function render() {
         </nav>
       </div>
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
           <div>
             <span class="badge badge-gold">ROOM CODE: ${esc(S.roomCode)}</span>
-            <span class="badge badge-human">${S.humans.length} / ${maxH} Human Slots Filled</span>
-            <span class="badge badge-ai">${10 - S.humans.length} AI Takeover Slots</span>
+            <span class="badge badge-human">${S.humans.length} / ${maxH} Human Slots</span>
+            <span class="badge badge-ai">${S.aiEnabled === false ? 'Only Human Mode (No AI)' : (10 - S.humans.length) + ' AI Takeover Slots'}</span>
+            <div style="margin-top:8px">
+              <small class="mute">Room Link: </small>
+              <code style="font-size:12px;color:var(--gold)">${esc(shareUrl)}</code>
+              <button class="secondary" style="padding:4px 8px;font-size:12px;margin-left:6px" onclick="navigator.clipboard?.writeText('${esc(shareUrl)}');showGameToast('Room link copied!','success')">Copy Link</button>
+            </div>
           </div>
-          ${isHost ? `<button class="go" onclick="S.phase='auction';save();render()">Start Friends Auction</button>` : `<small class="mute">Waiting for Host to start the auction...</small>`}
+
+          <div style="text-align:right">
+            <div style="font-size:12px;color:var(--mute);margin-bottom:4px">
+              Auction Starts In ${S.scheduledAt ? `(${new Date(S.scheduledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short', hour12: true })})` : ''}
+            </div>
+            <div class="countdown-box" id="lobbyCountdown" data-done="${remMs <= 0 ? '1' : '0'}">${formatCountdown(remMs)}</div>
+            <div style="margin-top:8px">
+              ${isHost ? `<button class="go" onclick="S.phase='auction';save();render()" ${remMs > 0 ? 'disabled' : ''}>${remMs > 0 ? 'Wait for Countdown' : 'Start Friends Auction'}</button>` : `<small class="mute">${remMs > 0 ? 'Waiting for scheduled countdown...' : 'Waiting for Host to click Start...'}</small>`}
+            </div>
+          </div>
         </div>
-        <h3 style="margin-top:14px">Joined Players</h3>
+
+        ${!mySlot ? `
+          <div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+            <h3 style="color:var(--gold)">Select Your Team (${10 - takenSet.size} available)</h3>
+            ${renderTeamPickerGrid(takenSet, 'joinFriendsRoom')}
+          </div>
+        ` : `
+          <div style="margin-top:12px;padding:10px;border-radius:10px;background:rgba(55,217,150,0.1);border:1px solid rgba(55,217,150,0.35);display:inline-flex;align-items:center;gap:8px">
+            ${teamLogo(mySlot.teamIdx)}
+            <span>Your Team: <strong>${esc(S.teams[mySlot.teamIdx].n)}</strong></span>
+          </div>
+        `}
+
+        <h3 style="margin-top:14px">Joined Players (${S.humans.length})</h3>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
-          ${S.humans.map(h => `<span class="badge badge-human">${teamLogo(h.teamIdx)}${esc(h.name)} (${esc(S.teams[h.teamIdx].n)})${h.userId === S.host ? ' ★ Host' : ''}</span>`).join('')}
+          ${S.humans.map(h => `<span class="badge badge-human">${teamLogo(h.teamIdx)}${esc(h.name)} (${esc(S.teams[h.teamIdx].n)})${h.userId === S.host ? ' ★ Host' : ''}</span>`).join('') || '<small class="mute">No players have picked a team yet.</small>'}
         </div>
         <p class="mute" style="margin-top:10px;font-size:13px">${esc(msg)}</p>
       </div>
       ${renderChatPanel()}
+      ${renderOverlays()}
     `;
     return;
   }
@@ -1474,24 +1685,12 @@ function render() {
         <small style="color:var(--mute);margin-top:14px">Click anywhere to continue</small>
       </div>
     ` : ''}
-    ${gameToastMsg ? `<div class="game-toast ${gameToastType}">${esc(gameToastMsg)}</div>` : ''}
-    ${pendingGameConfirm ? `
-      <div class="modal-backdrop">
-        <div class="modal-box">
-          <h3 style="font-size:26px;color:var(--gold);margin-top:0">Confirm Action</h3>
-          <p style="margin:8px 0 18px">${esc(pendingGameConfirm.message)}</p>
-          <div style="display:flex;gap:10px;justify-content:flex-end">
-            <button onclick="resolveGameConfirm(false)">Cancel</button>
-            <button class="${pendingGameConfirm.danger ? '' : 'go'}" style="${pendingGameConfirm.danger ? 'border-color:var(--red);color:#ffb3bc;background:rgba(255,84,104,0.18)' : ''}" onclick="resolveGameConfirm(true)">${esc(pendingGameConfirm.confirmLabel)}</button>
-          </div>
-        </div>
-      </div>
-    ` : ''}
+    ${renderOverlays()}
   `;
   if (view == 'Players') filter();
 }
 
-async function lookupRoom() {
+async function lookupRoom(silent = false) {
   const code = joinCodeInput.trim().toUpperCase();
   if (!code) return;
   try {
@@ -1499,12 +1698,18 @@ async function lookupRoom() {
     previewRoomData = room;
   } catch {
     previewRoomData = null;
-    showGameToast('No active room found for code ' + code, 'error');
+    if (!silent) showGameToast('No active room found for code ' + code, 'error');
   }
   render();
 }
 
 async function initSession() {
+  const urlParams = new URLSearchParams(location.search);
+  const roomParam = (urlParams.get('room') || '').trim().toUpperCase();
+  if (roomParam) {
+    joinCodeInput = roomParam;
+    dashMode = 'friends-join';
+  }
   // Render immediately so trophy animation & UI appear at 0ms
   render();
   timer = setInterval(tick, 1000);
@@ -1518,13 +1723,17 @@ async function initSession() {
     if (meRes && meRes.user) {
       user = meRes.user.id;
       userProfile = meRes.user;
-      const gameRes = await api('/api/game').catch(() => ({ state: null }));
-      S = gameRes.state || null;
-      if (S && S.cur != null) {
-        if (!byId(S.cur)) nextLot();
-        if (S.cur != null) S.paused = true;
+      if (roomParam) {
+        await lookupRoom(true);
+      } else {
+        const gameRes = await api('/api/game').catch(() => ({ state: null }));
+        S = gameRes.state || null;
+        if (S && S.cur != null) {
+          if (!byId(S.cur)) nextLot();
+          if (S.cur != null) S.paused = true;
+        }
+        if (S && S.mode === 'friends' && S.roomCode) connectRoomChannel(S.roomCode);
       }
-      if (S && S.mode === 'friends' && S.roomCode) connectRoomChannel(S.roomCode);
     }
   } catch {}
   render();

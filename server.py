@@ -388,14 +388,14 @@ class AuctionHandler(BaseHTTPRequestHandler):
                 humans = state.setdefault("humans", [])
                 existing = next((h for h in humans if h.get("userId") == uid), None)
                 if existing:
-                    if existing["teamIdx"] == team_idx:
-                        return self._send_json(200, {"S": state, "msg": room.get("msg", ""), "teamIdx": team_idx})
-                    return self._send_json(409, {"error": "You already joined a franchise in this room (1 user = 1 franchise)."})
+                    return self._send_json(200, {"S": state, "msg": room.get("msg", ""), "teamIdx": existing["teamIdx"]})
                 if len(humans) >= state.get("maxHumans", 10):
                     return self._send_json(409, {"error": "All human slots in this room are already full."})
                 if any(h["teamIdx"] == team_idx for h in humans):
                     return self._send_json(409, {"error": "That franchise was just claimed by another friend. Pick another."})
                 humans.append({"teamIdx": team_idx, "name": player_name, "userId": uid})
+                if uid == state.get("host"):
+                    state["mine"] = team_idx
                 state["v"] = state.get("v", 0) + 1
                 join_msg = f"{player_name} joined as {state['teams'][team_idx]['n']}!"
                 save_room_fast(code, room.get("host_id", ""), state, join_msg)

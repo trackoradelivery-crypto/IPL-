@@ -18,7 +18,7 @@ def fallback_valuations(player: dict, teams: list):
         purse_left = float(t.get("purse_left", 12000))
         need = need_map.get(role, 5)
         v = (30 + (max(0.0, rating - 55.0) / 40.0) ** 3 * 2000.0) * (1.15 if same < need else 0.55) * (0.75 + random.random() * 0.6)
-        if squad_len < 18:
+        if squad_len < 15:
             v = max(v, base)
         vals.append(round(min(v, purse_left * 0.3)))
     note = f"{player.get('n')} ({role}, Rating {int(rating)}) — valued on role demand & performance."
@@ -35,7 +35,7 @@ def evaluate_player_with_gemini(api_key: str, player: dict, teams: list):
         f"Player on the block: {player.get('n')} | Role: {player.get('role')} | Country: {player.get('c')} | "
         f"Base Price: {player.get('base')} L | Rating: {player.get('r')}/100 | "
         f"Stats: {player.get('m')} matches, {player.get('runs')} runs, SR {player.get('sr')}, {player.get('wk')} wickets.\n\n"
-        "Teams (index 0..9) with remaining purse (Lakh), squad size (max 25, min 18), overseas count (max 8), and current count of this player's role:\n"
+        "Teams (index 0..9) with remaining purse (Lakh), squad size (max 25, min 15), overseas count (max 8), and current count of this player's role:\n"
         + "\n".join(
             f"- Team {i} ({t['name']}): purse={t['purse_left']}L, squad={t['squad_len']}/25, os={t['os_len']}/8, sameRole={t['same_role_count']}, isHuman={t['is_human']}"
             for i, t in enumerate(teams)
